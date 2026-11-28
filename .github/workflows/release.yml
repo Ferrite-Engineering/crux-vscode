@@ -10,14 +10,29 @@ name: release
 # workflow_dispatch exists so the pipeline can be exercised — including the
 # secrets-absent dry-run publish path — before any tag is pushed and before
 # the Open VSX publisher account exists. A dispatch run skips the
-# tag/VERSION assertion (there is no tag to assert against) but otherwise
-# does everything a tag push does, up to and including the dry-run publish
-# report.
+# tag/VERSION assertion (there is no tag to assert against). It is package-only
+# by default (input `publish` off): every publish job is skipped, so a dispatch
+# can never publish by accident. Turn `publish` on to also get the publish
+# jobs, which dry-run when the registry tokens are absent and publish when
+# they are present.
 on:
   push:
     tags:
       - "vscode-v*.*.*"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish (or dry-run publish) after packaging. Leave off to only package and upload the .vsix files."
+        type: boolean
+        default: false
+      wavecrux_ref:
+        description: "WaveCrux ref to build the payload from (blank = WAVECRUX_REF below)"
+        type: string
+        default: ""
+      netcrux_ref:
+        description: "NetCrux ref to build the payload from (blank = NETCRUX_REF below)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -25,6 +40,15 @@ permissions:
 env:
   PNPM_VERSION: "11.21.0"
   NODE_VERSION: "22.14.0"
+  # Flutter is pinned to the same version every suite workflow uses; bump it
+  # in the same commit as the products do.
+  FLUTTER_VERSION: "3.47.7"
+  # The open-core refs the embedded web payloads are built from. A VSIX must
+  # embed a known product version, not main, so these are release tags: BUMP
+  # BOTH when a release moves to a new product version (they must match the
+  # VERSION this pack ships). A manual dispatch can override either.
+  WAVECRUX_REF: "v1.2.0"
+  NETCRUX_REF: "v1.2.0"
 
 jobs:
   version:
@@ -105,8 +129,9 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        # wavecrux is deliberately absent — see the package-wavecrux job
-        # below, which handles that gap explicitly instead of by omission.
+        # wavecrux and netcrux are absent on purpose: each embeds a Flutter web
+        # payload and is packaged by its own job below (package-wavecrux,
+        # package-netcrux), which installs Flutter and checks out the product.
         # The pack is packaged here with the others; it is *published* by its
         # own job, publish-pack, which waits for wavecrux.
         #
@@ -123,16 +148,6 @@ jobs:
             build: true
           - dir: simcrux
             pkg: simcrux
-            build: true
-          # netcrux embeds the NetCrux web viewer (tool/build-netcrux-web.mjs,
-          # which needs Flutter, a Rust toolchain with wasm-pack, and a
-          # checkout of Ferrite-Engineering/netcrux). This runner has none of
-          # them, so this entry fails at `package` (its script refuses a
-          # missing or stale payload) until a job stages the viewer first.
-          # That is deliberate: it fails loudly instead of publishing a
-          # NetCrux that cannot draw its preview.
-          - dir: netcrux
-            pkg: netcrux
             build: true
           - dir: pack
             pkg: edacrux
@@ -157,44 +172,33 @@ jobs:
           if-no-files-found: error
 
   # wavecrux's VSIX embeds the WaveCrux Flutter web build
-  # (docs/webview-hosting.md). Producing it needs a Flutter toolchain and a
-  # checkout of Ferrite-Engineering/wavecrux, and this job provides neither
-  # yet. That is a standing limitation of *this* job, not a transient
-  # failure, but a release pipeline that silently skips the flagship
-  # extension is worse than one that fails loudly, so it must not be handled
-  # by quietly leaving wavecrux out of the matrix above and saying nothing
-  # else.
-  #
-  # So: this job always runs, fails loudly with a specific message when the
-  # payload cannot be built (true on every run until the job gains a Flutter
-  # toolchain and a WaveCrux checkout), and — because publish-wavecrux below
-  # `needs` it — its failure automatically skips (not silently omits)
-  # publishing a wavecrux VSIX that was never produced. lintcrux, simcrux and
-  # netcrux are independent jobs and are unaffected; the pack waits for
-  # wavecrux (see publish-pack).
-  #
-  # Until then, a maintainer packages and publishes wavecrux by hand from a
-  # machine with Flutter and a WaveCrux checkout — `pnpm --filter wavecrux run
-  # build:web`, `run build`, `run package`, then `vsce publish` / `ovsx
-  # publish` the VSIX — *before* pushing the tag, so publish-pack finds it.
-  # To make this job build for real: install Flutter (subosito/flutter-action),
-  # check out Ferrite-Engineering/wavecrux at the released WaveCrux tag (not
-  # main — the payload must be a known WaveCrux version), and set the
-  # CRUX_WAVECRUX_REPO repository variable to that checkout's path. No other
-  # job in this workflow needs to change.
+  # (docs/webview-hosting.md). This job installs the pinned Flutter, checks out
+  # the open-core WaveCrux repo at WAVECRUX_REF (a release tag, so the payload
+  # is a known WaveCrux version), builds the payload fresh and packages.
+  # Building here is what keeps a stale staging from shipping: `run package`
+  # only checks the staged payload is complete, not current.
   package-wavecrux:
-    name: Package wavecrux (.vsix) — gated on the Flutter payload
+    name: Package (wavecrux)
     needs: [version, lint, typecheck, test]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # Repository variable (not a secret — it is a filesystem path, not
-    # sensitive) naming the WaveCrux checkout tool/build-wavecrux-web.mjs
-    # builds from. Unset today, which is exactly the state the gate below is
-    # written to fail loudly on.
-    env:
-      CRUX_WAVECRUX_REPO: ${{ vars.CRUX_WAVECRUX_REPO }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out WaveCrux (open core)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Ferrite-Engineering/wavecrux
+          ref: ${{ inputs.wavecrux_ref || env.WAVECRUX_REF }}
+          path: open-core/wavecrux
+          # crux-shared is a submodule consumed by path: dependencies.
+          submodules: recursive
+          token: ${{ secrets.SUBMODULE_PAT || github.token }}
+      - name: Install Flutter (pinned)
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: ${{ env.PNPM_VERSION }}
@@ -203,35 +207,79 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Verify the Flutter payload can actually be built here
-        run: |
-          ok=1
-          if ! command -v flutter >/dev/null 2>&1; then
-            echo "::error::wavecrux packaging needs a Flutter toolchain; this runner has none."
-            ok=0
-          fi
-          # Mirrors tool/build-wavecrux-web.mjs: CRUX_WAVECRUX_REPO, else a
-          # sibling ../wavecrux checkout.
-          if [ -z "${CRUX_WAVECRUX_REPO:-}" ] && [ ! -d "../wavecrux" ]; then
-            echo "::error::No WaveCrux checkout reachable (CRUX_WAVECRUX_REPO unset, no sibling ../wavecrux)."
-            echo "::error::This job does not check out Ferrite-Engineering/wavecrux yet."
-            ok=0
-          fi
-          if [ "$ok" -ne 1 ]; then
-            echo "::error::Expected until this job installs Flutter and checks out WaveCrux (see the comment on package-wavecrux)."
-            echo "::error::Package and publish wavecrux manually in the meantime: pnpm --filter wavecrux run build:web && pnpm --filter wavecrux run build && pnpm --filter wavecrux run package, then vsce/ovsx publish the resulting .vsix — before pushing the tag."
-            exit 1
-          fi
-      # Stage a fresh payload from the checkout. `run package` only checks the
-      # staged payload is complete, not that it is current, so building it
-      # here is what keeps an old staging from shipping.
-      - run: pnpm --filter wavecrux run build:web
+      - name: Build the WaveCrux web payload
+        env:
+          CRUX_WAVECRUX_REPO: ${{ github.workspace }}/open-core/wavecrux
+        run: pnpm --filter wavecrux run build:web
       - run: pnpm --filter wavecrux run build
       - run: pnpm --filter wavecrux run package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wavecrux.vsix
           path: packages/wavecrux/dist/*.vsix
+          if-no-files-found: error
+
+  # netcrux's VSIX embeds the NetCrux web viewer (tool/build-netcrux-web.mjs),
+  # whose layout engine is a Rust crate compiled to WebAssembly: this job needs
+  # Flutter, Rust with the wasm32 target and wasm-pack, and the open-core
+  # NetCrux checkout at NETCRUX_REF.
+  package-netcrux:
+    name: Package (netcrux)
+    needs: [version, lint, typecheck, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out NetCrux (open core)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Ferrite-Engineering/netcrux
+          ref: ${{ inputs.netcrux_ref || env.NETCRUX_REF }}
+          path: open-core/netcrux
+          submodules: recursive
+          token: ${{ secrets.SUBMODULE_PAT || github.token }}
+      - name: Install Flutter (pinned)
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Install Rust (stable) with the wasm32 target
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable branch head, 2026-09-03
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install wasm-pack (pinned, checksum-verified)
+        env:
+          WASM_PACK_VERSION: '0.13.1'
+          WASM_PACK_SHA256: 'c539d91ccab2591a7e975bcf82c82e1911b03335c80aa83d67ad25ed2ad06539'
+        run: |
+          set -euo pipefail
+          name="wasm-pack-v${WASM_PACK_VERSION}-x86_64-unknown-linux-musl"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o wasm-pack.tar.gz \
+            "https://github.com/wasm-bindgen/wasm-pack/releases/download/v${WASM_PACK_VERSION}/${name}.tar.gz"
+          echo "${WASM_PACK_SHA256}  wasm-pack.tar.gz" | sha256sum -c -
+          tar -xzf wasm-pack.tar.gz "${name}/wasm-pack"
+          install -D -m 0755 "${name}/wasm-pack" "$HOME/.cargo/bin/wasm-pack"
+          wasm-pack --version
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the NetCrux web payload
+        env:
+          CRUX_NETCRUX_REPO: ${{ github.workspace }}/open-core/netcrux
+        run: pnpm --filter netcrux run build:web
+      - run: pnpm --filter netcrux run build
+      - run: pnpm --filter netcrux run package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: netcrux.vsix
+          path: packages/netcrux/dist/*.vsix
           if-no-files-found: error
 
   # Publishes (or, absent the registry tokens, dry-runs) lintcrux, simcrux
@@ -246,7 +294,8 @@ jobs:
   # publishes from publish-pack, after wavecrux.
   publish:
     name: Publish (${{ matrix.dir }})
-    needs: [package]
+    needs: [package, package-netcrux]
+    if: ${{ github.event_name == 'push' || inputs.publish }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -327,6 +376,7 @@ jobs:
   publish-wavecrux:
     name: Publish (wavecrux)
     needs: [package-wavecrux]
+    if: ${{ github.event_name == 'push' || inputs.publish }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -409,7 +459,7 @@ jobs:
   publish-pack:
     name: Publish (pack)
     needs: [package, publish-wavecrux]
-    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    if: ${{ !cancelled() && needs.package.result == 'success' && (github.event_name == 'push' || inputs.publish) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

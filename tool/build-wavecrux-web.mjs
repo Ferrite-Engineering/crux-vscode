@@ -234,6 +234,22 @@ if (checkOnly) {
   }
 
   if (!skipFlutter) {
+    // The same preparation the web deploy does (scripts/deploy_web.sh): the
+    // generated providers and strings are not committed, so a fresh checkout
+    // does not compile without them. `pub get` comes first because
+    // build_runner cannot see the Flutter SDK otherwise.
+    for (const [command, args] of [
+      ['flutter', ['pub', 'get']],
+      ['dart', ['run', 'build_runner', 'build', '--delete-conflicting-outputs']],
+      ['flutter', ['gen-l10n']],
+    ]) {
+      console.log(`[wavecrux-web] ${command} ${args.join(' ')}  (cwd: ${sourceRepo})`);
+      const prep = spawnSync(command, args, { cwd: sourceRepo, stdio: 'inherit' });
+      if (prep.status !== 0) {
+        console.error(`[wavecrux-web] ${command} ${args.join(' ')} failed`);
+        process.exit(prep.status ?? 1);
+      }
+    }
     const flags = [
       'build',
       'web',
