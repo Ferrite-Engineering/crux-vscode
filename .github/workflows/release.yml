@@ -288,7 +288,7 @@ jobs:
   # before every publisher account exists. It also never half-publishes: vsce
   # and ovsx are invoked independently and each is skipped-with-report on its
   # own missing token, so e.g. a Marketplace-only token still gets a real
-  # Marketplace publish and an honest Open VSX dry run in the same run.
+  # Marketplace publish and a reported Open VSX dry run in the same run.
   #
   # The pack is NOT in this matrix — it names wavecrux as a member, so it
   # publishes from publish-pack, after wavecrux.
@@ -444,8 +444,8 @@ jobs:
   #     published exactly where this job would, or dry-ran exactly where this
   #     job will); or
   #   - wavecrux at exactly VERSION already resolves on that registry, because
-  #     a maintainer published it by hand before pushing the tag — the only
-  #     way it ships while package-wavecrux cannot build (see that job).
+  #     a maintainer published it by hand before pushing the tag (the fallback
+  #     when package-wavecrux fails in a run).
   #
   # Otherwise the pack is held back from that registry and this job fails
   # saying so: skipped loudly, never published against a missing member.
@@ -453,7 +453,7 @@ jobs:
   # published independently, as in the publish job.
   #
   # `!cancelled()` so the job still runs when publish-wavecrux was skipped
-  # (its dependency fails on every run today), without running for a
+  # (for example when package-wavecrux failed), without running for a
   # cancelled workflow; and only when every package leg succeeded, the pack's
   # VSIX included.
   publish-pack:
