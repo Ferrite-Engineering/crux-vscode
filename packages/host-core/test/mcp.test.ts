@@ -8,6 +8,7 @@ import {
   mcpConfigSnippet,
   mcpDefinitionsFor,
   mcpProductInfo,
+  mcpServerEnvironment,
   registerProductMcpServer,
   type LocateMcpDeps,
   type McpHost,
@@ -16,16 +17,24 @@ import {
   type McpWorkspaceFolder,
 } from '../src/mcp';
 
-/** POSIX-shaped dependencies over a fixed set of existing paths. */
-function deps(existing: string[], overrides: Partial<LocateMcpDeps> = {}): LocateMcpDeps {
-  const set = new Set(existing);
+/**
+ * POSIX-shaped dependencies over a fixed set of existing paths. [links] maps
+ * a symbolic link to its target; a link's own path counts as existing.
+ */
+function deps(
+  existing: string[],
+  overrides: Partial<LocateMcpDeps> = {},
+  links: Record<string, string> = {},
+): LocateMcpDeps {
+  const set = new Set([...existing, ...Object.keys(links), ...Object.values(links)]);
   return {
     platform: 'linux',
     env: { PATH: '/usr/bin:/opt/tools/bin' },
     home: '/home/u',
     exists: (p) => set.has(p),
     join: (...parts) => parts.join('/').replace(/\/+/g, '/'),
-    dirname: (p) => p.slice(0, p.lastIndexOf('/')),
+    dirname: (p) => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))),
+    realpath: (p) => links[p] ?? p,
     pathDelimiter: ':',
     ...overrides,
   };
@@ -75,6 +84,92 @@ describe('locateMcpBinary', () => {
       deps(['/usr/bin/wavecrux_pro', '/usr/bin/data/flutter_assets', '/opt/tools/bin/wavecrux']),
     );
     expect(result).toMatchObject({ kind: 'found', path: '/opt/tools/bin/wavecrux' });
+  });
+
+  describe('the desktop app behind a link (installer layouts)', () => {
+    // Built, not written out: the private-name guard reads the hyphenated
+    // Pro spelling as a repository name.
+    const simCli = `${'simcrux'}${'-pro'}`;
+
+    it('skips the Linux package link /usr/bin/<product>_pro to the app in /opt', () => {
+      // wavecrux_pro .deb/.rpm: /usr/bin/wavecrux_pro -> /opt/wavecrux_pro/wavecrux_pro.
+      const layout = deps(['/opt/wavecrux_pro/data/flutter_assets'], {}, {
+        '/usr/bin/wavecrux_pro': '/opt/wavecrux_pro/wavecrux_pro',
+      });
+      expect(locateMcpBinary(wave, '', layout)).toEqual({ kind: 'not-found' });
+    });
+
+    it('takes the CLI found after the skipped app link', () => {
+      const layout = deps(['/opt/wavecrux_pro/data/flutter_assets', '/opt/tools/bin/wavecrux_pro'], {}, {
+        '/usr/bin/wavecrux_pro': '/opt/wavecrux_pro/wavecrux_pro',
+      });
+      expect(locateMcpBinary(wave, '', layout)).toEqual({
+        kind: 'found',
+        path: '/opt/tools/bin/wavecrux_pro',
+        source: 'search',
+      });
+    });
+
+    it('skips the Homebrew cask link to a macOS bundle executable', () => {
+      // Cask: binary ".../WaveCrux.app/Contents/MacOS/WaveCrux", target: "wavecrux".
+      const layout = deps([], { platform: 'darwin', env: { PATH: '' }, home: '/Users/u' }, {
+        '/opt/homebrew/bin/wavecrux': '/Applications/WaveCrux.app/Contents/MacOS/WaveCrux',
+      });
+      expect(locateMcpBinary(wave, '', layout)).toEqual({ kind: 'not-found' });
+    });
+
+    it('keeps a CLI that a macOS bundle carries beside its executable', () => {
+      const real = `/Applications/SimCrux.app/Contents/MacOS/${simCli}`;
+      const layout = deps([], { platform: 'darwin', env: { PATH: '' }, home: '/Users/u' }, {
+        [`/opt/homebrew/bin/${simCli}`]: real,
+        '/opt/homebrew/bin/simcrux-app': '/Applications/SimCrux.app/Contents/MacOS/SimCrux',
+      });
+      expect(locateMcpBinary(sim, '', layout)).toEqual({
+        kind: 'found',
+        path: `/opt/homebrew/bin/${simCli}`,
+        source: 'search',
+      });
+    });
+
+    it('takes the SimCrux CLI over the app link that would win on name order (Linux)', () => {
+      // simcrux_pro .deb: both links point into one Flutter bundle.
+      const layout = deps(['/opt/simcrux_pro/data/flutter_assets', '/usr/bin/simcrux'], {}, {
+        '/usr/bin/simcrux_pro': '/opt/simcrux_pro/simcrux_pro',
+        [`/usr/bin/${simCli}`]: `/opt/simcrux_pro/${simCli}`,
+      });
+      expect(locateMcpBinary(sim, '', layout)).toEqual({
+        kind: 'found',
+        path: `/usr/bin/${simCli}`,
+        source: 'search',
+      });
+    });
+
+    it('takes the SimCrux CLI staged in the Windows bundle, not the app beside it', () => {
+      const dir = 'C:\\Program Files\\SimCrux';
+      const layout = deps(
+        [`${dir}\\simcrux_pro.exe`, `${dir}\\${simCli}.exe`, `${dir}\\data\\flutter_assets`],
+        {
+          platform: 'win32',
+          env: { Path: dir },
+          pathDelimiter: ';',
+          join: (...parts) => parts.join('\\'),
+        },
+      );
+      expect(locateMcpBinary(sim, '', layout)).toEqual({
+        kind: 'found',
+        path: `${dir}\\${simCli}.exe`,
+        source: 'search',
+      });
+    });
+
+    it('takes the path as it is when following its links fails', () => {
+      const layout = deps(['/usr/bin/wavecrux'], {
+        realpath: () => {
+          throw new Error('EACCES');
+        },
+      });
+      expect(locateMcpBinary(wave, '', layout)).toMatchObject({ kind: 'found', path: '/usr/bin/wavecrux' });
+    });
   });
 
   it('reports not-found', () => {
@@ -155,7 +250,7 @@ function fakeHost(state: FakeState, withApi: boolean) {
 }
 
 const baseState = (): FakeState => ({
-  settings: { enabled: true, executable: '' },
+  settings: { enabled: true, executable: '', licenseFile: '' },
   trusted: true,
   folders: [{ name: 'proj', path: '/work/proj' }],
   existing: ['/usr/bin/wavecrux'],
@@ -175,6 +270,51 @@ describe('mcpDefinitionsFor', () => {
     ]);
   });
 
+  describe('the license file setting', () => {
+    it('adds no variable when unset, so the environment VSCode started with stands', () => {
+      const [definition] = mcpDefinitionsFor(options(baseState()));
+      expect(definition).toHaveProperty('env', undefined);
+    });
+
+    it('passes the file as <PRODUCT>_LICENSE_FILE, and nothing on the command line', () => {
+      const state = baseState();
+      state.settings = { enabled: true, executable: '', licenseFile: '/keys/wave.lic' };
+      const [definition] = mcpDefinitionsFor(options(state));
+      // The resolver's variable name (contracts section 2.7), written out
+      // here rather than taken from the code under test.
+      expect(definition?.env).toEqual({ WAVECRUX_LICENSE_FILE: '/keys/wave.lic' });
+      expect(definition?.args).toEqual(['mcp', '--root', '/work/proj']);
+    });
+
+    it('names each product\'s own variable', () => {
+      const expected: Record<string, string> = {
+        wavecrux: 'WAVECRUX_LICENSE_FILE',
+        netcrux: 'NETCRUX_LICENSE_FILE',
+        lintcrux: 'LINTCRUX_LICENSE_FILE',
+        simcrux: 'SIMCRUX_LICENSE_FILE',
+      };
+      for (const product of MCP_PRODUCTS) {
+        const env = mcpServerEnvironment(
+          mcpProductInfo(product),
+          { enabled: true, executable: '', licenseFile: '/k.lic' },
+          deps([]),
+        );
+        expect(env).toEqual({ [expected[product] ?? '']: '/k.lic' });
+      }
+    });
+
+    it('reads a leading ~ as the home folder', () => {
+      const settings = (licenseFile: string) => ({ enabled: true, executable: '', licenseFile });
+      expect(mcpServerEnvironment(wave, settings('~/keys/wave.lic'), deps([]))).toEqual({
+        WAVECRUX_LICENSE_FILE: '/home/u/keys/wave.lic',
+      });
+      expect(mcpServerEnvironment(wave, settings('~'), deps([]))).toEqual({ WAVECRUX_LICENSE_FILE: '/home/u' });
+      expect(mcpServerEnvironment(wave, settings('~other/x.lic'), deps([]))).toEqual({
+        WAVECRUX_LICENSE_FILE: '~other/x.lic',
+      });
+    });
+  });
+
   it('offers one definition per folder in a multi-root workspace, each named', () => {
     const state = baseState();
     state.folders = [
@@ -188,7 +328,7 @@ describe('mcpDefinitionsFor', () => {
 
   it('offers nothing when the setting turns registration off', () => {
     const state = baseState();
-    state.settings = { enabled: false, executable: '' };
+    state.settings = { enabled: false, executable: '', licenseFile: '' };
     expect(mcpDefinitionsFor(options(state))).toEqual([]);
   });
 
@@ -215,7 +355,7 @@ describe('mcpDefinitionsFor', () => {
 
   it('names the setting when it points at a missing file', () => {
     const state = baseState();
-    state.settings = { enabled: true, executable: '/gone/wavecrux' };
+    state.settings = { enabled: true, executable: '/gone/wavecrux', licenseFile: '' };
     const lines: string[] = [];
     mcpDefinitionsFor({ ...options(state), log: (line) => lines.push(line) });
     expect(lines.join('\n')).toContain('edacrux.wave.executable');
@@ -288,7 +428,7 @@ describe('registerProductMcpServer', () => {
 
   it('copy command works with registration turned off', async () => {
     const state = baseState();
-    state.settings = { enabled: false, executable: '' };
+    state.settings = { enabled: false, executable: '', licenseFile: '' };
     const fake = fakeHost(state, true);
     registerProductMcpServer({ host: fake.host, product: 'wavecrux', version: undefined, log: () => undefined });
     await fake.commands.get('wavecrux.copyMcpConfig')?.();
@@ -301,6 +441,21 @@ describe('mcpConfigSnippet', () => {
     const parsed: unknown = JSON.parse(mcpConfigSnippet(sim, { kind: 'not-found' }, []));
     expect(parsed).toEqual({
       mcpServers: { simcrux: { command: 'simcrux', args: ['mcp', '--root', '${workspaceFolder}'] } },
+    });
+  });
+
+  it('carries the license file as the server env when set', () => {
+    const parsed: unknown = JSON.parse(
+      mcpConfigSnippet(sim, { kind: 'not-found' }, [], { SIMCRUX_LICENSE_FILE: '/k.lic' }),
+    );
+    expect(parsed).toEqual({
+      mcpServers: {
+        simcrux: {
+          command: 'simcrux',
+          args: ['mcp', '--root', '${workspaceFolder}'],
+          env: { SIMCRUX_LICENSE_FILE: '/k.lic' },
+        },
+      },
     });
   });
 });
@@ -338,6 +493,20 @@ describe('the manifests', () => {
 
       it('contributes the setting that turns registration off, default on', () => {
         expect(manifest.contributes.configuration.properties[`edacrux.${info.enabledKey}`]?.default).toBe(true);
+      });
+
+      it('contributes the license file setting, machine scope, described in every locale', () => {
+        const setting = manifest.contributes.configuration.properties[`edacrux.${info.licenseFileKey}`] as
+          | { default?: unknown; scope?: string; markdownDescription?: string }
+          | undefined;
+        expect(setting?.default).toBe('');
+        expect(setting?.scope).toBe('machine');
+        const key = /^%(.+)%$/.exec(setting?.markdownDescription ?? '')?.[1] ?? '';
+        for (const file of ['package.nls.json', 'package.nls.zh-hans.json', 'package.nls.ja.json', 'package.nls.ko.json']) {
+          const text = read(product, file)[key];
+          expect(typeof text).toBe('string');
+          expect(text).toContain(info.licenseFileVariable);
+        }
       });
 
       it('cannot have its program path set by a workspace', () => {

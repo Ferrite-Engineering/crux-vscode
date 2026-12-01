@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
@@ -87,7 +87,7 @@ export function vscodeMcpHost(): McpHost {
                     definition.label,
                     definition.command,
                     [...definition.args],
-                    undefined,
+                    definition.env === undefined ? undefined : { ...definition.env },
                     definition.version,
                   ),
               ),
@@ -107,6 +107,7 @@ export function vscodeMcpHost(): McpHost {
       return {
         enabled: readEnabled(configuration, product.enabledKey),
         executable: readString(configuration, product.executableKey),
+        licenseFile: readString(configuration, product.licenseFileKey),
       };
     },
     isWorkspaceTrusted: () => vscode.workspace.isTrusted === true,
@@ -141,6 +142,7 @@ export function vscodeMcpHost(): McpHost {
       exists: existsSync,
       join: (...segments) => path.join(...segments),
       dirname: (file) => path.dirname(file),
+      realpath: (file) => realpathSync(file),
       pathDelimiter: path.delimiter,
     },
   };

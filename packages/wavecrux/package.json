@@ -133,6 +133,12 @@
           "default": true,
           "markdownDescription": "%crux.configuration.mcp.enabled.description%"
         },
+        "edacrux.wave.mcp.licenseFile": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%crux.configuration.wave.mcp.licenseFile.description%"
+        },
         "edacrux.wave.executable": {
           "type": "string",
           "default": "",

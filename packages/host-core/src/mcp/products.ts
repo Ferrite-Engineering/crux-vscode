@@ -30,6 +30,13 @@ export interface McpProductInfo {
   readonly enabledKey: string;
   /** Setting key, relative to the `edacrux` section, that names the binary. */
   readonly executableKey: string;
+  /** Setting key, relative to the `edacrux` section, that names the license file. */
+  readonly licenseFileKey: string;
+  /**
+   * The environment variable the headless license resolver reads second,
+   * after `--license-file` (contracts section 2.7): `<PRODUCT>_LICENSE_FILE`.
+   */
+  readonly licenseFileVariable: string;
 }
 
 function info(
@@ -47,6 +54,8 @@ function info(
     copyCommandId: `${product}.copyMcpConfig`,
     enabledKey: `${short}.mcp.enabled`,
     executableKey,
+    licenseFileKey: `${short}.mcp.licenseFile`,
+    licenseFileVariable: `${product.toUpperCase()}_LICENSE_FILE`,
   };
 }
 

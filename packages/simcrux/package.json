@@ -136,6 +136,12 @@
           "default": true,
           "markdownDescription": "%crux.configuration.mcp.enabled.description%"
         },
+        "edacrux.sim.mcp.licenseFile": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%crux.configuration.sim.mcp.licenseFile.description%"
+        },
         "edacrux.sim.projectFile": {
           "type": "string",
           "default": "simcrux.yaml",

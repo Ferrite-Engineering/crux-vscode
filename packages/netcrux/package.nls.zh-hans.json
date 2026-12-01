@@ -22,5 +22,6 @@
   "crux.command.netcrux.openInNetCrux.title": "在 NetCrux 中打开",
   "crux.editor.netcrux.schematic.displayName": "NetCrux 原理图预览",
   "crux.configuration.preview.maxFileSizeMB.description": "原理图预览加载的最大网表大小（MB）。预览会将整个文件读入编辑器内存，因此更大的文件不会被加载，预览会改为提供在 NetCrux 桌面版中打开的选项（桌面版从磁盘读取，没有上限）。高于默认值的取值取决于编辑器窗口可用的内存。",
+  "crux.configuration.net.mcp.licenseFile.description": "NetCrux MCP 服务器的 Pro 工具使用的许可证文件。服务器启动时以 `NETCRUX_LICENSE_FILE` 接收此路径；开头的 `~` 表示你的主文件夹。留空表示只有编辑器本身启动时带有该变量，服务器才能读到它。这是机器级设置，工作区无法更改。",
   "crux.configuration.mcp.enabled.description": "向编辑器注册此扩展的 MCP 服务器，使此窗口中的智能体无需配置即可找到它。服务器以工作区文件夹为根目录启动，运行前编辑器会先征求你的同意。关闭后不会注册任何内容；复制命令仍可使用。"
 }

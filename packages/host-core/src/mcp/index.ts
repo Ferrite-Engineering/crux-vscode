@@ -8,6 +8,7 @@ export { locateMcpBinary, type LocateMcpDeps, type McpBinaryResolution } from '.
 export {
   mcpConfigSnippet,
   mcpDefinitionsFor,
+  mcpServerEnvironment,
   registerProductMcpServer,
   type McpHost,
   type McpSettings,

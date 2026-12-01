@@ -99,6 +99,12 @@
           "default": true,
           "markdownDescription": "%crux.configuration.mcp.enabled.description%"
         },
+        "edacrux.lint.mcp.licenseFile": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%crux.configuration.lint.mcp.licenseFile.description%"
+        },
         "edacrux.lint.executable": {
           "type": "string",
           "default": "",

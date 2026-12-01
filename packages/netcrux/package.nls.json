@@ -22,5 +22,6 @@
   "crux.command.netcrux.openInNetCrux.title": "Open in NetCrux",
   "crux.editor.netcrux.schematic.displayName": "NetCrux Schematic Preview",
   "crux.configuration.preview.maxFileSizeMB.description": "The largest netlist, in MB, that the schematic preview loads. The preview reads the whole file into the editor’s memory, so a larger file is not loaded and the preview offers to open it in NetCrux Desktop instead, which reads from disk and has no limit. Values above the default depend on the memory available to the editor’s window.",
+  "crux.configuration.net.mcp.licenseFile.description": "License file for the Pro tools of the NetCrux MCP server. The server is started with this path as `NETCRUX_LICENSE_FILE`; a leading `~` is your home folder. Empty means the server sees that variable only if the editor itself was started with it. A machine setting: a workspace cannot change it.",
   "crux.configuration.mcp.enabled.description": "Register this extension's MCP server with the editor, so an agent in this window can find it without configuration. The server starts with the workspace folder as its root, and the editor asks you before it runs. Turn this off to register nothing; the copy command still works."
 }

@@ -22,5 +22,6 @@
   "crux.command.netcrux.openInNetCrux.title": "NetCrux에서 열기",
   "crux.editor.netcrux.schematic.displayName": "NetCrux 회로도 미리보기",
   "crux.configuration.preview.maxFileSizeMB.description": "회로도 미리보기가 불러오는 넷리스트의 최대 크기(MB)입니다. 미리보기는 파일 전체를 편집기 메모리에 읽으므로 더 큰 파일은 불러오지 않고, 대신 디스크에서 읽어 제한이 없는 NetCrux 데스크톱에서 여는 방법을 안내합니다. 기본값보다 큰 값은 편집기 창이 쓸 수 있는 메모리에 따라 달라집니다.",
+  "crux.configuration.net.mcp.licenseFile.description": "NetCrux MCP 서버의 Pro 도구가 사용하는 라이선스 파일입니다. 서버는 이 경로를 `NETCRUX_LICENSE_FILE`(으)로 받아 시작합니다. 맨 앞의 `~`는 홈 폴더를 뜻합니다. 비워 두면 편집기 자체가 이 변수와 함께 시작된 경우에만 서버가 이를 받습니다. 머신 설정이므로 작업 영역에서는 변경할 수 없습니다.",
   "crux.configuration.mcp.enabled.description": "이 확장 프로그램의 MCP 서버를 편집기에 등록하여, 이 창의 에이전트가 설정 없이 찾을 수 있게 합니다. 서버는 작업 영역 폴더를 루트로 시작하며, 실행 전에 편집기가 확인을 요청합니다. 끄면 아무것도 등록되지 않으며, 복사 명령은 계속 사용할 수 있습니다."
 }

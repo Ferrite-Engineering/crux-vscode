@@ -198,6 +198,12 @@
           "default": true,
           "markdownDescription": "%crux.configuration.mcp.enabled.description%"
         },
+        "edacrux.net.mcp.licenseFile": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%crux.configuration.net.mcp.licenseFile.description%"
+        },
         "edacrux.net.executable": {
           "type": "string",
           "default": "",

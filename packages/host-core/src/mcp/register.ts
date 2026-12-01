@@ -25,6 +25,11 @@ export interface McpStdioDefinitionData {
   readonly label: string;
   readonly command: string;
   readonly args: readonly string[];
+  /**
+   * Variables added to the environment the editor starts the server with;
+   * undefined adds none.
+   */
+  readonly env: Readonly<Record<string, string>> | undefined;
   /** Lets the editor re-resolve a cached definition after an update. */
   readonly version: string | undefined;
 }
@@ -33,6 +38,12 @@ export interface McpSettings {
   readonly enabled: boolean;
   /** Trimmed; empty means unset. */
   readonly executable: string;
+  /**
+   * The license file for the Pro tools, trimmed; empty means unset. Passed
+   * as `<PRODUCT>_LICENSE_FILE`, which the headless resolver reads after
+   * `--license-file` and before the organization's policy file.
+   */
+  readonly licenseFile: string;
 }
 
 export interface McpWorkspaceFolder {
@@ -100,12 +111,35 @@ export function mcpDefinitionsFor(
     );
     return [];
   }
+  const env = mcpServerEnvironment(info, settings, host.locateDeps);
   return folders.map((folder) => ({
     label: folders.length === 1 ? info.label : `${info.label} (${folder.name})`,
     command: resolution.path,
     args: ['mcp', '--root', folder.path],
+    env,
     version: options.version,
   }));
+}
+
+/**
+ * The variables the server is started with: the license file setting as
+ * `<PRODUCT>_LICENSE_FILE`, or nothing when the setting is empty, so a
+ * variable VSCode itself was started with still reaches the server.
+ *
+ * A leading `~` is the home folder, as a person types it in a shell; the
+ * server does no such expansion, and a path it cannot open would leave the
+ * Pro tools refused.
+ */
+export function mcpServerEnvironment(
+  info: McpProductInfo,
+  settings: McpSettings,
+  deps: Pick<LocateMcpDeps, 'home' | 'join'>,
+): Readonly<Record<string, string>> | undefined {
+  const file = settings.licenseFile;
+  if (file === '') return undefined;
+  const home = /^~(?:[\\/](.*))?$/.exec(file);
+  const path = home === null ? file : home[1] ? deps.join(deps.home, home[1]) : deps.home;
+  return { [info.licenseFileVariable]: path };
 }
 
 /**
@@ -114,19 +148,18 @@ export function mcpDefinitionsFor(
  * `mcpServers` is the shape forks of VSCode read; VSCode's own `mcp.json`
  * uses `servers`, but VSCode does not need the snippet. A folder is named
  * by its path; with none open the host's own `${workspaceFolder}` stands in.
+ * [env] (the license file, when set) is carried as the server's `env`.
  */
 export function mcpConfigSnippet(
   info: McpProductInfo,
   resolution: McpBinaryResolution,
   folders: readonly McpWorkspaceFolder[],
+  env?: Readonly<Record<string, string>>,
 ): string {
   const command = resolution.kind === 'found' ? resolution.path : info.product;
   const root = folders[0]?.path ?? '${workspaceFolder}';
-  return `${JSON.stringify(
-    { mcpServers: { [info.product]: { command, args: ['mcp', '--root', root] } } },
-    null,
-    2,
-  )}\n`;
+  const server = { command, args: ['mcp', '--root', root], ...(env === undefined ? {} : { env }) };
+  return `${JSON.stringify({ mcpServers: { [info.product]: server } }, null, 2)}\n`;
 }
 
 /** Registers the provider (where the API exists) and the copy command. */
@@ -166,7 +199,12 @@ export function registerProductMcpServer(options: RegisterProductMcpOptions): Di
       const settings = host.readSettings(info);
       const resolution = locateMcpBinary(info, settings.executable, host.locateDeps);
       await host.copyToClipboard(
-        mcpConfigSnippet(info, resolution, host.workspaceFolders()),
+        mcpConfigSnippet(
+          info,
+          resolution,
+          host.workspaceFolders(),
+          mcpServerEnvironment(info, settings, host.locateDeps),
+        ),
       );
       host.showInformation(
         resolution.kind === 'found'

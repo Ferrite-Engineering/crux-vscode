@@ -6,12 +6,22 @@
  * across every directory, so a Pro install is never shadowed by an
  * open-core binary that happens to sit earlier on `PATH`.
  *
- * Why not the desktop app's install locations: the desktop app and the
- * headless binary are different programs, and on Linux the app can carry
- * the same file name as the Pro CLI (`<product>_pro`). Running an app with
- * `mcp --root ...` would open a window, so a candidate that sits in a
- * Flutter desktop bundle (it has `data/flutter_assets` beside it) is
- * skipped.
+ * Why not the desktop app: the desktop app and the headless binary are
+ * different programs, and the app does not serve `mcp`; started with
+ * `mcp --root ...` it opens a window and never answers. Installers put the
+ * app on the search path under the CLI's names: the Linux packages link
+ * `/usr/bin/<product>_pro` to the app in `/opt`, and the macOS casks link a
+ * bundle's executable into the Homebrew folder. So every candidate is
+ * followed to the file it really is, and skipped when that file is a desktop
+ * app's executable:
+ *
+ * - macOS: the bundle's main executable, `<Name>.app/Contents/MacOS/<Name>`.
+ *   Any other program in that folder is a CLI the app carries (SimCrux.app's
+ *   hyphenated Pro CLI).
+ * - Linux and Windows: a program in a Flutter bundle (`data/flutter_assets`
+ *   beside it) whose name has no hyphen. The bundle's runner is named
+ *   `<product>` or `<product>_pro` (its CMake `BINARY_NAME`); SimCrux stages
+ *   its hyphenated Pro CLI into the same folder, and that one is the server.
  */
 import type { McpProductInfo } from './products';
 
@@ -24,6 +34,11 @@ export interface LocateMcpDeps {
   readonly exists: (path: string) => boolean;
   readonly join: (...segments: string[]) => string;
   readonly dirname: (path: string) => string;
+  /**
+   * The file [path] really is, with every symbolic link followed
+   * (`fs.realpathSync`). May throw; the path is then taken as it is.
+   */
+  readonly realpath: (path: string) => string;
   readonly pathDelimiter: string;
 }
 
@@ -54,9 +69,25 @@ function searchDirectories(deps: LocateMcpDeps): string[] {
   });
 }
 
-/** True when [file] sits in a Flutter desktop bundle (the app, not the CLI). */
-function isDesktopBundle(file: string, deps: LocateMcpDeps): boolean {
-  return deps.exists(deps.join(deps.dirname(file), 'data', 'flutter_assets'));
+function resolveLinks(file: string, deps: LocateMcpDeps): string {
+  try {
+    return deps.realpath(file);
+  } catch {
+    return file;
+  }
+}
+
+/** `<Name>.app/Contents/MacOS/<file>`, either separator. */
+const MAC_BUNDLE_EXECUTABLE = /([^\\/]+)\.app[\\/]Contents[\\/]MacOS[\\/]([^\\/]+)$/i;
+
+/** True when [file], once its links are followed, is a desktop app's executable. */
+function isDesktopApp(file: string, deps: LocateMcpDeps): boolean {
+  const real = resolveLinks(file, deps);
+  const mac = MAC_BUNDLE_EXECUTABLE.exec(real);
+  if (mac !== null) return (mac[1] ?? '').toLowerCase() === (mac[2] ?? '').toLowerCase();
+  const name = real.slice(Math.max(real.lastIndexOf('/'), real.lastIndexOf('\\')) + 1);
+  if (name.includes('-')) return false;
+  return deps.exists(deps.join(deps.dirname(real), 'data', 'flutter_assets'));
 }
 
 /**
@@ -93,7 +124,7 @@ export function locateMcpBinary(
   for (const name of product.executableNames) {
     for (const directory of directories) {
       const candidate = deps.join(directory, `${name}${suffix}`);
-      if (deps.exists(candidate) && !isDesktopBundle(candidate, deps)) {
+      if (deps.exists(candidate) && !isDesktopApp(candidate, deps)) {
         return { kind: 'found', path: candidate, source: 'search' };
       }
     }

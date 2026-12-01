@@ -105,13 +105,35 @@ beforeEach(() => {
 });
 
 describe('vscodeMcpHost', () => {
-  it('reads the enabled flag (default on) and the trimmed executable', () => {
+  it('reads the enabled flag (default on), the trimmed executable and license file', () => {
     const host = vscodeMcpHost();
-    const info = { enabledKey: 'wave.mcp.enabled', executableKey: 'wave.executable' } as never;
-    expect(host.readSettings(info)).toEqual({ enabled: true, executable: '' });
+    const info = {
+      enabledKey: 'wave.mcp.enabled',
+      executableKey: 'wave.executable',
+      licenseFileKey: 'wave.mcp.licenseFile',
+    } as never;
+    expect(host.readSettings(info)).toEqual({ enabled: true, executable: '', licenseFile: '' });
     state.config.set('wave.mcp.enabled', false);
     state.config.set('wave.executable', '  /x/wavecrux  ');
-    expect(host.readSettings(info)).toEqual({ enabled: false, executable: '/x/wavecrux' });
+    state.config.set('wave.mcp.licenseFile', ' /keys/wave.lic ');
+    expect(host.readSettings(info)).toEqual({
+      enabled: false,
+      executable: '/x/wavecrux',
+      licenseFile: '/keys/wave.lic',
+    });
+  });
+
+  it('starts the server with the license file setting as WAVECRUX_LICENSE_FILE', () => {
+    state.config.set('wave.mcp.licenseFile', '/keys/wave.lic');
+    const host = vscodeMcpHost();
+    registerProductMcpServer({
+      host: { ...host, locateDeps: { ...host.locateDeps, exists: (p) => p === '/bin/wavecrux', env: { PATH: '/bin' } } },
+      product: 'wavecrux',
+      version: undefined,
+      log: () => undefined,
+    });
+    const definitions = state.registrations[0]?.provider.provideMcpServerDefinitions() as { env: unknown }[];
+    expect(definitions[0]?.env).toEqual({ WAVECRUX_LICENSE_FILE: '/keys/wave.lic' });
   });
 
   it('hands the editor McpStdioServerDefinition objects', () => {
