@@ -55,6 +55,7 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { CXP_DESIGN_ID_PATTERN, cxpDesignIdForPath } from '../../src/cxp/design-id';
+import { cruxSharedPackageConfig, crossRunRequired } from './crux-shared-checkout';
 
 const FIXTURES = fileURLToPath(new URL('../fixtures/design-id', import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL('../../../..', import.meta.url));
@@ -64,13 +65,7 @@ const DART_HARNESS = path.join(REPO_ROOT, 'tool', 'dart-conformance', 'design_id
  * package config that lets the harness import it with no `pub get` and — the
  * constraint that shaped this — no file written into that repository.
  */
-const CRUX_SHARED_PACKAGE_CONFIG = path.join(
-  REPO_ROOT,
-  '..',
-  'crux-shared',
-  '.dart_tool',
-  'package_config.json',
-);
+const CRUX_SHARED_PACKAGE_CONFIG = cruxSharedPackageConfig(REPO_ROOT);
 
 interface LexicalCase {
   readonly name: string;
@@ -229,8 +224,9 @@ describe('design_id — the contract, as relations that hold on any machine', ()
  * Whether the live cross-run can happen here.
  *
  * Both halves are development-machine facts: the crux-shared checkout is a
- * separate repository, and crux-vscode's CI installs Node and nothing else.
- * Skipping is therefore normal in CI and abnormal anywhere a human is
+ * separate repository, and crux-vscode's CI Test job installs Node and
+ * nothing else (its CXP interop job installs both and requires this run).
+ * Skipping is therefore normal in the Test job and abnormal anywhere a human is
  * working, which is why it logs rather than passing quietly — a silent skip
  * on a laptop is how a divergence would survive a whole session.
  */
@@ -246,6 +242,12 @@ function crossRunAvailable(): boolean {
 }
 
 const canCrossRun = crossRunAvailable();
+if (!canCrossRun && crossRunRequired()) {
+  throw new Error(
+    '[design-id] CRUX_CXP_INTEROP=require, but there is no Dart toolchain or no crux-shared ' +
+      `package config at ${CRUX_SHARED_PACKAGE_CONFIG}.`,
+  );
+}
 if (!canCrossRun) {
   console.warn(
     '[design-id] cross-language conformance SKIPPED: needs a Dart toolchain and a ' +

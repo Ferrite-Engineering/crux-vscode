@@ -78,6 +78,16 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Count floor and skip ceiling over every package's vitest run
+      # (tool/test-floor.mjs). Measured on this job at 98430f4: 1882 passed,
+      # 25 skipped (23 + 1 are the crux_cxp cross-runs, which the CXP interop
+      # job below runs instead; 1 needs a live desktop peer). The floor sits
+      # 0.5% under the count. A change that adds tests raises it once this job
+      # has measured the new count; only a change that deletes tests on
+      # purpose lowers it.
+      MIN_TESTS: "1872"
+      MAX_SKIPPED: "25"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -88,7 +98,13 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -r test
+      # `shell: bash` runs with pipefail, so a failing test still fails the
+      # step through `tee`.
+      - name: pnpm -r test
+        shell: bash
+        run: pnpm -r test 2>&1 | tee "$RUNNER_TEMP/vitest.log"
+      - name: Test count floor and skip ceiling
+        run: node tool/test-floor.mjs "$RUNNER_TEMP/vitest.log" --min-tests "$MIN_TESTS" --max-skipped "$MAX_SKIPPED"
       # Repository-wide static guard, so it runs once here rather than once
       # per package. This repository goes public at the open-core flip, and
       # from then on a comment citing an unpublished plan or naming a closed
@@ -96,6 +112,66 @@ jobs:
       # are built in, so it needs nothing from the lockfile.
       - name: No references to anything a reader cannot open
         run: node --test tool/no-private-references.test.mjs
+      # Timeouts on every job, the Dependabot merge waiting for CI, the count
+      # floor and the interop job's no-skip rule, pinned.
+      - name: Workflow guards
+        run: node --test tool/workflows.test.mjs
+
+  cxp-interop:
+    name: CXP interop (host-core against crux_cxp)
+    runs-on: ubuntu-latest
+    # Flutter download (cached), one workspace `pub get`, two test files.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The reference implementation is the crux_cxp the products ship: the
+      # crux-shared commit the open cores pin, read from WaveCrux's submodule
+      # entry, so this job follows each pin sweep with nothing to edit here.
+      - name: Find the crux-shared commit the open cores pin
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha="$(gh api repos/Ferrite-Engineering/wavecrux/contents/crux-shared --jq .sha)"
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "error: no crux-shared submodule commit in Ferrite-Engineering/wavecrux (got '$sha')" >&2
+            exit 1
+          fi
+          echo "crux-shared at $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Ferrite-Engineering/crux-shared
+          ref: ${{ steps.pin.outputs.sha }}
+          path: .ci/crux-shared
+          persist-credentials: false
+      # crux-shared is one pub workspace with Flutter packages in it, so its
+      # `pub get` needs the Flutter SDK, which also puts `dart` on PATH.
+      - name: Install Flutter (pinned)
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          # The suite's pin; bumped with every other Flutter job.
+          flutter-version: "3.47.7"
+          cache: true
+      - name: Resolve crux-shared's packages
+        working-directory: .ci/crux-shared
+        run: flutter pub get
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # CRUX_CXP_INTEROP=require turns the files' skip into a failure, so this
+      # job cannot pass by running none of its cases.
+      - name: Wire 1.3, containment and design_id against a live crux_cxp
+        env:
+          CRUX_SHARED_DIR: ${{ github.workspace }}/.ci/crux-shared
+          CRUX_CXP_INTEROP: require
+        run: pnpm --filter @crux-vscode/host-core exec vitest run test/cxp/dart-interop.test.ts test/cxp/design-id-conformance.test.ts
 
   package:
     name: Package (.vsix)

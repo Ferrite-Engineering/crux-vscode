@@ -2,6 +2,17 @@
 # passed, so nobody has to merge them by hand. A pull request with a failed
 # check stays open and this job fails, which sends the failure notice. One with
 # no checks at all is also left for a person: nothing has tested it.
+#
+# "Every check has passed" must include ci.yml's own: a pull request whose
+# only finished check is a fast one (gitleaks) while CI has not yet registered
+# would otherwise look green. So the pull request waits until a check from the
+# `ci` workflow is present, and is merged only when that and every other check
+# passed.
+#
+# A merge made with GITHUB_TOKEN starts no push workflow, so the merged tip
+# would have no ci.yml run. workflow_dispatch is the one event that token may
+# start, so the job dispatches ci.yml on main after every merge (this needs
+# `actions: write`). tool/workflows.test.mjs pins both.
 name: Dependabot merge
 
 on:
@@ -12,7 +23,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  actions: read
+  actions: write
   checks: read
   contents: write
   pull-requests: write
@@ -33,10 +44,11 @@ jobs:
           for n in $(gh pr list --author app/dependabot --state open --json number --jq '.[].number'); do
             checks=$(gh pr view "$n" --json statusCheckRollup --jq '[.statusCheckRollup[] |
               if .__typename == "CheckRun"
-              then {done: (.status == "COMPLETED"), ok: (.conclusion | IN("SUCCESS", "SKIPPED", "NEUTRAL"))}
-              else {done: (.state | IN("PENDING", "EXPECTED") | not), ok: (.state == "SUCCESS")}
+              then {ci: (.workflowName == "ci"), done: (.status == "COMPLETED"), ok: (.conclusion | IN("SUCCESS", "SKIPPED", "NEUTRAL"))}
+              else {ci: false, done: (.state | IN("PENDING", "EXPECTED") | not), ok: (.state == "SUCCESS")}
               end]')
             total=$(jq length <<<"$checks")
+            ci=$(jq '[.[] | select(.ci)] | length' <<<"$checks")
             pending=$(jq '[.[] | select(.done | not)] | length' <<<"$checks")
             bad=$(jq '[.[] | select(.done and (.ok | not))] | length' <<<"$checks")
             if [ "$total" -eq 0 ]; then
@@ -45,10 +57,17 @@ jobs:
             elif [ "$bad" -gt 0 ]; then
               echo "::error::#$n has $bad failed check(s); left open"
               failed=1
+            elif [ "$ci" -eq 0 ]; then
+              echo "#$n has no ci.yml check yet; a later run merges it once CI has passed"
             elif [ "$pending" -gt 0 ]; then
               echo "#$n still has $pending check(s) running; a later run merges it"
             elif gh pr merge "$n" --squash --delete-branch || gh pr merge "$n" --merge --delete-branch; then
               echo "#$n merged"
+              # The merge started no CI run of its own; start one on the new tip.
+              if ! gh workflow run ci.yml --ref main; then
+                echo "::error::#$n merged but ci.yml could not be dispatched; run it by hand"
+                failed=1
+              fi
             else
               echo "::error::#$n could not be merged"
               failed=1

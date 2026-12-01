@@ -198,8 +198,11 @@ peer exited was handed it. In 1.3 neither side sends it:
 
 Interop with the real `crux_cxp` is tested by `test/cxp/dart-interop.test.ts`
 against `tool/dart-conformance/cxp_peer.dart`, in both directions. It needs
-Dart and the sibling `crux-shared` checkout, so it skips in CI: **run it on a
-development machine before any release that touches `cxp/`.**
+Dart and a `crux-shared` checkout (the sibling one, or `CRUX_SHARED_DIR`). CI's
+Test job has neither and skips it; CI's **CXP interop** job checks out
+crux-shared at the commit the open cores pin, installs the pinned Flutter, and
+runs it with `design-id-conformance.test.ts` under `CRUX_CXP_INTEROP=require`,
+where a skip fails.
 
 ### 4.5 Kinds (13)
 
@@ -844,9 +847,9 @@ three layers:
    `tool/dart-conformance/design_id_tokens.dart`, over the same materialised
    temp tree and with the same working directory, and requires byte-identical
    tokens for every case. This is the only layer that can catch a symlink,
-   existence or case-folding drift. It needs a Dart toolchain and a sibling
-   `crux-shared` checkout; crux-vscode CI has neither, so it logs a warning
-   rather than skipping quietly.
+   existence or case-folding drift. It needs a Dart toolchain and a
+   `crux-shared` checkout; CI's Test job has neither, so it logs a warning
+   rather than skipping quietly, and CI's CXP interop job runs it (§4.4).
    `--packages=<crux-shared>/.dart_tool/package_config.json` is what lets the
    harness import the unmodified reference implementation with no `pub get`
    and **no file written into that repository**.
@@ -1072,8 +1075,8 @@ the stricter reading can only cost a click.
 **The floor is a port, held to the original.** `links/path-floor.ts` restates
 `CxpPathContainment.refuse` with no roots, reason for reason; the `linkPaths`
 list in `test/fixtures/cxp-containment/corpus.json` runs through both in
-`test/cxp/dart-interop.test.ts` (dev machines; skipped on CI with the rest of
-that suite).
+`test/cxp/dart-interop.test.ts` (dev machines and CI's CXP interop job; the
+Test job skips it with the rest of that suite).
 
 **Placing what the link names.**
 

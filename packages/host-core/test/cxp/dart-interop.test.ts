@@ -36,10 +36,11 @@
  * `isValidDesignId` — over a shared corpus through
  * `tool/dart-conformance/cxp_rules.dart` and requires the same answers.
  *
- * It needs the sibling `crux-shared` checkout and a Dart toolchain, which
- * every development machine has and crux-vscode's CI runner does not; the
- * suite skips there and says so. Run it before any release that touches
- * `src/cxp/` — see `docs/implementation-map.md` §4.4.
+ * It needs a `crux-shared` checkout and a Dart toolchain: the sibling
+ * checkout on a development machine, or `CRUX_SHARED_DIR`. CI's Test job has
+ * neither and skips, saying so; CI's CXP interop job provides both (crux-shared
+ * at the open cores' pin) and sets `CRUX_CXP_INTEROP=require`, so there a
+ * skip fails. See `crux-shared-checkout.ts` and `docs/implementation-map.md` §4.4.
  */
 import { spawn, execFileSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -70,6 +71,7 @@ import { LocalCxpServer } from '../../src/cxp/server';
 import { CxpWorkspaceStore } from '../../src/cxp/workspace-store';
 import { openArtifactInDesktop } from '../../src/desktop-detect/artifact-handoff';
 import { refuseLinkPath } from '../../src/links/path-floor';
+import { cruxSharedPackageConfig, crossRunRequired } from './crux-shared-checkout';
 import { pollUntil, RawPeer } from './harness';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../..', import.meta.url));
@@ -79,13 +81,7 @@ const CONTAINMENT_CORPUS = fileURLToPath(
   new URL('../fixtures/cxp-containment/corpus.json', import.meta.url),
 );
 /** The reference implementation, resolved with no `pub get` and no file written there. */
-const CRUX_SHARED_PACKAGE_CONFIG = path.join(
-  REPO_ROOT,
-  '..',
-  'crux-shared',
-  '.dart_tool',
-  'package_config.json',
-);
+const CRUX_SHARED_PACKAGE_CONFIG = cruxSharedPackageConfig(REPO_ROOT);
 
 /** crux_cxp's refusal text — asserted verbatim, since the two must agree. */
 const DART_UNAUTHORIZED_MESSAGE =
@@ -104,6 +100,12 @@ function dartPeerAvailable(): boolean {
 }
 
 const canRun = dartPeerAvailable();
+if (!canRun && crossRunRequired()) {
+  throw new Error(
+    '[cxp dart-interop] CRUX_CXP_INTEROP=require, but there is no Dart toolchain or no crux-shared ' +
+      `package config at ${CRUX_SHARED_PACKAGE_CONFIG}.`,
+  );
+}
 if (!canRun) {
   console.warn(
     '[cxp dart-interop] SKIPPED: needs a Dart toolchain and a crux-shared checkout at ' +
