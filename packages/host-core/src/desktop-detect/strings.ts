@@ -36,7 +36,7 @@ export function handoffOpenedInDesktopMessage(product: CruxDesktopProduct): stri
  */
 export function handoffRefusedByDesktopMessage(product: CruxDesktopProduct): string {
   return vscode.l10n.t(
-    '{0} Desktop is running but would not open this — see the EDACrux output channel for what it said.',
+    '{0} Desktop is running but would not open this. See the EDACrux output channel for what it said.',
     CRUX_PRODUCT_DISPLAY_NAMES[product],
   );
 }

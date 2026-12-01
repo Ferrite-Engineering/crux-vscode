@@ -1,5 +1,5 @@
 {
-  "extension.displayName": "LintCrux — RTL 린트와 면제",
+  "extension.displayName": "LintCrux: RTL 린트와 면제",
   "extension.description": "LintCrux의 SARIF 또는 JSON 결과를 내 RTL의 문제 패널 진단으로 읽고, 빠른 수정으로 위반을 .lintcrux-waivers.json에 바로 면제 등록합니다.",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "선택 항목을 Crux 앱으로 보내기",

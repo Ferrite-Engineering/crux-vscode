@@ -19,7 +19,7 @@ import type { TelemetryLicenseTier } from '../telemetry/vocabulary';
 export const STATUS_BAR_TEXT = '$(pulse) EDACrux';
 
 export function statusBarTooltip(): string {
-  return vscode.l10n.t('EDACrux — tier, desktop app, and Pro capabilities');
+  return vscode.l10n.t('EDACrux: tier, desktop app, and Pro capabilities');
 }
 
 export function capabilitiesPanelTitle(): string {
@@ -70,7 +70,7 @@ export const CRUX_PRODUCT_DISPLAY_NAMES: Record<CruxDesktopProduct, string> = {
  */
 export function defaultDesktopPitch(product: CruxDesktopProduct): string {
   return vscode.l10n.t(
-    'Install {0} Desktop for the full experience — deeper analysis, offline use, and no editor-panel constraints.',
+    'Install {0} Desktop for the full experience: deeper analysis, offline use, and no editor-panel constraints.',
     CRUX_PRODUCT_DISPLAY_NAMES[product],
   );
 }
@@ -83,7 +83,7 @@ export function defaultHandoffLabel(product: CruxDesktopProduct): string {
 /** Shown above the handoff action, naming what was detected. */
 export function desktopAlreadyInstalledNote(product: CruxDesktopProduct): string {
   return vscode.l10n.t(
-    '{0} Desktop is already running — no need to install it again.',
+    '{0} Desktop is already running; no need to install it again.',
     CRUX_PRODUCT_DISPLAY_NAMES[product],
   );
 }

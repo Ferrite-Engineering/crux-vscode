@@ -47,7 +47,7 @@ export function netCruxDeclinedMessage(path: string, reason: string | undefined)
 
 /** The socket connected but no ack ever arrived. */
 export function netCruxAckTimeoutMessage(): string {
-  return vscode.l10n.t('NetCrux did not respond in time. It may be busy — try again in a moment.');
+  return vscode.l10n.t('NetCrux did not respond in time. It may be busy; try again in a moment.');
 }
 
 /**

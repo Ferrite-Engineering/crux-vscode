@@ -1,5 +1,5 @@
 {
-  "extension.displayName": "LintCrux — RTL Lint とウェイバー",
+  "extension.displayName": "LintCrux: RTL Lint とウェイバー",
   "extension.description": "LintCrux の SARIF / JSON 結果を自分の RTL 上の「問題」パネル診断として読み込み、クイックフィックスから違反をそのまま .lintcrux-waivers.json にウェイバー登録します。",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "選択内容を Crux アプリに送信",

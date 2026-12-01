@@ -151,7 +151,7 @@ export interface HistoryHandoffDeps {
 /** The sentence that states the boundary. Shown only when there is no peer. */
 export function historyBoundaryMessage(): string {
   return vscode.l10n.t(
-    'This extension shows one results file: the run you just did. Whether that failure is new, whether it is flaky across seeds, and how the suite has trended over weeks are questions that need a run history — which is what SimCrux Desktop keeps.',
+    'This extension shows one results file: the run you just did. Whether that failure is new, whether it is flaky across seeds, and how the suite has trended over weeks are questions that need a run history, which is what SimCrux Desktop keeps.',
   );
 }
 

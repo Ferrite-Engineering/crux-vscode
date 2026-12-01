@@ -175,7 +175,7 @@ export function verdictSummary(row: SimTestRow, verdict: RiscvFormalVerdict): st
     case 'TIMEOUT':
       return vscode.l10n.t('the solver budget expired');
     case 'ERROR':
-      return vscode.l10n.t('SymbiYosys errored — the proof never ran');
+      return vscode.l10n.t('SymbiYosys errored; the proof never ran');
     case 'NO_OUTCOME':
       return vscode.l10n.t('no verdict reported');
   }
@@ -241,7 +241,7 @@ export function verdictDetail(row: SimTestRow, verdict: RiscvFormalVerdict): rea
   if (row.metrics[FORMAL_METRICS.mode] === 'demo') {
     lines.push(
       vscode.l10n.t(
-        'This row was replayed from committed demo fixtures — no solver ran for it.',
+        'This row was replayed from committed demo fixtures; no solver ran for it.',
       ),
     );
   }

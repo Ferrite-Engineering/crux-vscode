@@ -31,7 +31,7 @@ export const NETCRUX_PRODUCT = 'netcrux' as const;
  */
 export function netCruxDesktopPitch(): string {
   return vscode.l10n.t(
-    'NetCrux Desktop draws the synthesized schematic and traces the cone of influence — right-click a register in your RTL and its net opens straight on the canvas.',
+    'NetCrux Desktop draws the synthesized schematic and traces the cone of influence: right-click a register in your RTL and its net opens straight on the canvas.',
   );
 }
 
@@ -48,7 +48,7 @@ export function netCruxHandoffLabel(): string {
 export function netCruxCapabilityNotes(): readonly string[] {
   return [
     vscode.l10n.t(
-      'There is no schematic view here by design — a canvas worth reading needs the space NetCrux Desktop gives it. This extension only sends the register or net you right-click across; the app is where it is drawn.',
+      'There is no schematic view here by design: a canvas worth reading needs the space NetCrux Desktop gives it. This extension only sends the register or net you right-click across; the app is where it is drawn.',
     ),
   ];
 }

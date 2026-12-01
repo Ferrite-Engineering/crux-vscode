@@ -1,6 +1,6 @@
 {
-  "extension.displayName": "EDACrux Suite — RTL 验证工作台",
-  "extension.description": "在一个编辑器窗口中完成波形分析、RTL 静态检查、回归测试与网表追踪——四个扩展共用同一个 CXP 对等身份，并把工作交接给彼此。",
+  "extension.displayName": "EDACrux Suite：RTL 验证工作台",
+  "extension.description": "在一个编辑器窗口中完成波形分析、RTL 静态检查、回归测试与网表追踪：四个扩展共用同一个 CXP 对等身份，并把工作交接给彼此。",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "将所选内容发送到 Crux 应用",
   "crux.command.highlightSelectionInPeer.title": "在 Crux 应用中高亮所选内容",

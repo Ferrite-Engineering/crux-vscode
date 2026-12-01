@@ -167,7 +167,7 @@ describe('whatDrivesThis — selection and resolution', () => {
         resolve: () =>
           Promise.resolve([
             { path: 'top.cpu.alu.alarm_r', description: 'from stems' },
-            { path: 'top.dbg.alarm_r', description: 'name match — a stems file would make this exact' },
+            { path: 'top.dbg.alarm_r', description: 'name match; a stems file would make this exact' },
           ]),
       },
       discoverPeer: () => Promise.resolve(MANIFEST),
@@ -181,7 +181,7 @@ describe('whatDrivesThis — selection and resolution', () => {
       { label: 'top.cpu.alu.alarm_r', description: 'from stems', path: 'top.cpu.alu.alarm_r' },
       {
         label: 'top.dbg.alarm_r',
-        description: 'name match — a stems file would make this exact',
+        description: 'name match; a stems file would make this exact',
         path: 'top.dbg.alarm_r',
       },
     ]);

@@ -6,9 +6,13 @@
 // missing here silently falls back to English at runtime instead of failing
 // loud in CI, which is how l10n gaps ship unnoticed.
 //
+// It also holds the suite's copy rule on those files: no em dash (U+2014) in
+// any string a user reads, in any locale. A colon, semicolon, parentheses or
+// a new sentence says the same thing.
+//
 // Usage: node tool/verify-l10n.mjs
 
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,8 +26,25 @@ const requiredLocales = ['zh-hans', 'ja', 'ko'];
 
 let failures = 0;
 
+/** Reports every key or value of [file] that carries an em dash. */
+function checkNoEmDash(file) {
+  if (!existsSync(file)) return;
+  const strings = JSON.parse(readFileSync(file, 'utf8'));
+  for (const [key, value] of Object.entries(strings)) {
+    if (key.includes('—') || (typeof value === 'string' && value.includes('—'))) {
+      console.error(`[l10n] em dash in ${path.relative(repoRoot, file)}: ${key}`);
+      failures++;
+    }
+  }
+}
+
 for (const name of readdirSync(packagesDir)) {
   const pkgDir = path.join(packagesDir, name);
+  for (const locale of ['', ...requiredLocales]) {
+    const suffix = locale === '' ? '' : `.${locale}`;
+    checkNoEmDash(path.join(pkgDir, `package.nls${suffix}.json`));
+    checkNoEmDash(path.join(pkgDir, 'l10n', `bundle.l10n${suffix}.json`));
+  }
 
   const manifestDefault = path.join(pkgDir, 'package.nls.json');
   if (existsSync(manifestDefault)) {
@@ -50,8 +71,8 @@ for (const name of readdirSync(packagesDir)) {
 }
 
 if (failures > 0) {
-  console.error(`\n${failures} locale stub(s) missing.`);
+  console.error(`\n${failures} l10n problem(s): a missing locale stub or an em dash.`);
   process.exit(1);
 }
 
-console.log('l10n: every localized package carries EN + zh-Hans + ja + ko.');
+console.log('l10n: every localized package carries EN + zh-Hans + ja + ko, with no em dash.');

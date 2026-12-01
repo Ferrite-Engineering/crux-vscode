@@ -86,7 +86,7 @@ export function registerWaveCruxStatusSurface(
       const uri = options.activeWaveformUri();
       if (uri === undefined) {
         void vscode.window.showInformationMessage(
-          vscode.l10n.t('Open a waveform first — the handoff sends the file in the active tab.'),
+          vscode.l10n.t('Open a waveform first: the handoff sends the file in the active tab.'),
         );
         return;
       }

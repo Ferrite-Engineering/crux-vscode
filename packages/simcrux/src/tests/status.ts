@@ -81,7 +81,7 @@ export function simStatusLabel(status: SimTestStatus): string | undefined {
     case 'fail':
       return undefined;
     case 'vacuous':
-      return vscode.l10n.t('vacuous — the property never enabled');
+      return vscode.l10n.t('vacuous: the property never enabled');
     case 'cover':
       return vscode.l10n.t('cover point reached');
     case 'running':
@@ -89,10 +89,10 @@ export function simStatusLabel(status: SimTestStatus): string | undefined {
     case 'skipped':
       return vscode.l10n.t('skipped');
     case 'timeout':
-      return vscode.l10n.t('timed out — SimCrux killed the job');
+      return vscode.l10n.t('timed out: SimCrux killed the job');
     case 'cancelled':
       return vscode.l10n.t('cancelled');
     case 'unknown':
-      return vscode.l10n.t('no verdict — the detector could not classify the run');
+      return vscode.l10n.t('no verdict: the detector could not classify the run');
   }
 }

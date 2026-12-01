@@ -1,5 +1,5 @@
 {
-  "extension.displayName": "NetCrux — 网表驱动源追踪",
+  "extension.displayName": "NetCrux：网表驱动源追踪",
   "extension.description": "在 VS Code 中将 Yosys JSON 网表预览为原理图，点击即可跳转到源代码，大型设计可在 NetCrux 桌面版中打开。在 Verilog、SystemVerilog 或 VHDL 中选择信号，询问它由什么驱动。",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "将所选内容发送到 Crux 应用",

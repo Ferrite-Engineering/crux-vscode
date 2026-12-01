@@ -71,7 +71,7 @@ export function runProvenanceLines(tree: SimTestTree): readonly string[] {
   if (tree.ranElsewhere) {
     lines.push(
       vscode.l10n.t(
-        'These results were produced on another machine — the project file they name is not on this one. They are shown as recorded; re-running from here runs against your working tree instead.',
+        'These results were produced on another machine; the project file they name is not on this one. They are shown as recorded; re-running from here runs against your working tree instead.',
       ),
     );
   }

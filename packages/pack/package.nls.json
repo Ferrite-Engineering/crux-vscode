@@ -1,6 +1,6 @@
 {
-  "extension.displayName": "EDACrux Suite — RTL Verification Workbench",
-  "extension.description": "Waveform analysis, RTL lint, regression testing and netlist tracing in one editor window — four extensions that share a single CXP peer identity and hand work to each other.",
+  "extension.displayName": "EDACrux Suite: RTL Verification Workbench",
+  "extension.description": "Waveform analysis, RTL lint, regression testing and netlist tracing in one editor window: four extensions that share a single CXP peer identity and hand work to each other.",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "Send Selection to Crux App",
   "crux.command.highlightSelectionInPeer.title": "Highlight Selection in Crux App",

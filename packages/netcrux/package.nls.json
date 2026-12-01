@@ -1,5 +1,5 @@
 {
-  "extension.displayName": "NetCrux — Netlist Driver Tracing",
+  "extension.displayName": "NetCrux: Netlist Driver Tracing",
   "extension.description": "Preview a Yosys JSON netlist as a schematic inside VS Code, click through to its source, and open it in NetCrux Desktop for large designs. Select a signal in Verilog, SystemVerilog or VHDL and ask what drives it.",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "Send Selection to Crux App",

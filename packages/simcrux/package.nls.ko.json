@@ -1,5 +1,5 @@
 {
-  "extension.displayName": "SimCrux — 테스트 탐색기의 RTL 회귀 테스트",
+  "extension.displayName": "SimCrux: 테스트 탐색기의 RTL 회귀 테스트",
   "extension.description": "simcrux.yaml을 VSCode 테스트 트리로 만들고, 회귀 테스트를 작업으로 실행하며, SymbiYosys의 다섯 가지 판정을 구분해 유지하고, 실패한 증명의 반례를 옆 파형 탭에서 엽니다.",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "선택 항목을 Crux 앱으로 보내기",

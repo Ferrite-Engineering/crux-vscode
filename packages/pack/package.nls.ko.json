@@ -1,5 +1,5 @@
 {
-  "extension.displayName": "EDACrux Suite — RTL 검증 워크벤치",
+  "extension.displayName": "EDACrux Suite: RTL 검증 워크벤치",
   "extension.description": "파형 분석, RTL 린트, 회귀 테스트, 넷리스트 추적을 하나의 편집기 창에서. 네 확장이 하나의 CXP 피어 신원을 공유하며 서로에게 작업을 넘깁니다.",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "선택 항목을 Crux 앱으로 보내기",

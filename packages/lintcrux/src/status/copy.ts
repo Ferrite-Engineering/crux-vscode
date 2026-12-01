@@ -52,7 +52,7 @@ export function lintCruxHandoffLabel(): string {
 export function lintCruxCapabilityNotes(): readonly string[] {
   return [
     vscode.l10n.t(
-      'Diagnostics here cover the files a lint run reported on, one file at a time in your editor. Triage across the whole design — grouping, filtering, and sorting thousands of violations — is the app’s table, and a Problems panel is not one.',
+      'Diagnostics here cover the files a lint run reported on, one file at a time in your editor. Triage across the whole design (grouping, filtering, and sorting thousands of violations) is the app’s table, and a Problems panel is not one.',
     ),
     vscode.l10n.t(
       'New-vs-old tracking is desktop-only. It compares a run against a stored baseline of fingerprinted violations, which is state that belongs with the design rather than with an editor window.',

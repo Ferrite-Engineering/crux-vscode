@@ -130,7 +130,7 @@ export function traceMissingMessage(waveformPath: string): string {
 /** Shown when the row simply has no counterexample. */
 export function noCounterexampleMessage(): string {
   return vscode.l10n.t(
-    'This property has no counterexample trace. Only a proof that SymbiYosys refuted — verdict FAIL — produces one; a proof the engine could not decide has nothing to show.',
+    'This property has no counterexample trace. Only a proof that SymbiYosys refuted (verdict FAIL) produces one; a proof the engine could not decide has nothing to show.',
   );
 }
 

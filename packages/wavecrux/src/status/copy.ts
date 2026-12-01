@@ -61,7 +61,7 @@ export function waveCruxHandoffLabel(): string {
 export function waveCruxCapabilityNotes(): readonly string[] {
   return [
     vscode.l10n.t(
-      'Large files take longer here. The panel parses with single-threaded WebAssembly — a webview has no SharedArrayBuffer, so the parser cannot use more than one core. The desktop app uses all of them.',
+      'Large files take longer here. The panel parses with single-threaded WebAssembly: a webview has no SharedArrayBuffer, so the parser cannot use more than one core. The desktop app uses all of them.',
     ),
     vscode.l10n.t(
       'The Stage panel opens empty. Its widgets are sized for a full window and its widget bundles load from disk, which a webview cannot read. Build a Stage in the desktop app.',

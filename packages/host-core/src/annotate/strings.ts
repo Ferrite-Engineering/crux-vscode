@@ -40,12 +40,12 @@ export function annotationAmbiguousLabel(identifier: string, count: number): str
 
 /** Hover heading over a resolved annotation. */
 export function annotationHoverTitle(): string {
-  return vscode.l10n.t('WaveCrux — value at the cursor');
+  return vscode.l10n.t('WaveCrux: value at the cursor');
 }
 
 /** Hover heading over an ambiguous annotation. */
 export function annotationAmbiguousHoverTitle(): string {
-  return vscode.l10n.t('WaveCrux — this name matches more than one signal');
+  return vscode.l10n.t('WaveCrux: this name matches more than one signal');
 }
 
 /**

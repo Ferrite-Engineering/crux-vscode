@@ -1,5 +1,5 @@
 {
-  "extension.displayName": "WaveCrux — RTL 波形解析",
+  "extension.displayName": "WaveCrux: RTL 波形解析",
   "extension.description": "VCD/FST/GHW を対象に 9 種のプロトコルデコード、X トレース、波形差分、FSM ビュー、スイッチング活性の解析をエディタータブ内で行い、CXP 経由で LintCrux・SimCrux・NetCrux とクロスプローブします。",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "選択内容を Crux アプリに送信",

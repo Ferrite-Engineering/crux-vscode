@@ -48,7 +48,7 @@ export function simCruxHandoffLabel(): string {
 export function simCruxCapabilityNotes(): readonly string[] {
   return [
     vscode.l10n.t(
-      'This is the local-iteration surface. It shows the results of a run whose results file is on this machine — it is not a view of a CI fleet or a simulation farm, and it cannot tell you what the nightly did.',
+      'This is the local-iteration surface. It shows the results of a run whose results file is on this machine; it is not a view of a CI fleet or a simulation farm, and it cannot tell you what the nightly did.',
     ),
     vscode.l10n.t(
       'There is no run history here. The tree shows one results file: the latest run. Trends, per-test and per-suite history, and retention are the app’s database, not a file in your workspace.',

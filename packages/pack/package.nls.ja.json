@@ -1,5 +1,5 @@
 {
-  "extension.displayName": "EDACrux Suite — RTL 検証ワークベンチ",
+  "extension.displayName": "EDACrux Suite: RTL 検証ワークベンチ",
   "extension.description": "波形解析、RTL Lint、リグレッションテスト、ネットリスト追跡を 1 つのエディターウィンドウで。4 つの拡張機能が単一の CXP ピア識別子を共有し、互いに作業を受け渡します。",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "選択内容を Crux アプリに送信",

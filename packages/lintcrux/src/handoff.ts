@@ -175,7 +175,7 @@ export interface TriageHandoffDeps {
 /** The sentence that states the boundary. Shown only when there is no peer. */
 export function triageBoundaryMessage(): string {
   return vscode.l10n.t(
-    'This extension shows the violations in the file you are editing. Triage across the whole design — what is new since last run, which waivers are in force, and how the counts are trending — is what LintCrux Desktop is for.',
+    'This extension shows the violations in the file you are editing. Triage across the whole design (what is new since last run, which waivers are in force, and how the counts are trending) is what LintCrux Desktop is for.',
   );
 }
 

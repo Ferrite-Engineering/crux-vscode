@@ -1,5 +1,5 @@
 {
-  "extension.displayName": "SimCrux — RTL Regressions in the Test Explorer",
+  "extension.displayName": "SimCrux: RTL Regressions in the Test Explorer",
   "extension.description": "Turn simcrux.yaml into a VSCode test tree, run regressions as a task, keep the five SymbiYosys verdicts distinct, and open a failing proof's counterexample in a waveform tab beside it.",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "Send Selection to Crux App",
@@ -18,7 +18,7 @@
   "crux.task.simcrux.config.description": "Path to the simcrux.yaml this task runs. Absolute, or relative to the workspace folder. Defaults to the config resolved from `edacrux.sim.projectFile`.",
   "crux.task.simcrux.filter.description": "Substring matched against each test id (`<suite>/<name>`), passed to `simcrux --filter`. Omit to run the whole regression.",
   "crux.configuration.sim.projectFile.description": "The SimCrux project config this window works against, relative to each workspace folder (or an absolute path). The first existing match wins, because the CLI takes one config per run and the test tree, the task and the handoff all have to agree on which.",
-  "crux.configuration.sim.resultsPath.description": "Where to read run results from. Leave empty to derive it: the config’s own `output.results_path` if it declares one, otherwise `results.ndjson` beside the config — the path `simcrux <config> --ci` writes. A relative value is resolved against the config’s directory.",
+  "crux.configuration.sim.resultsPath.description": "Where to read run results from. Leave empty to derive it: the config’s own `output.results_path` if it declares one, otherwise `results.ndjson` beside the config (the path `simcrux <config> --ci` writes). A relative value is resolved against the config’s directory.",
   "crux.configuration.sim.executable.description": "The SimCrux binary the regression task runs. Resolved on PATH unless you give an absolute path.",
   "crux.untrustedWorkspaces.description": "In a restricted workspace SimCrux shows the test tree from saved results but does not run anything. Running a regression launches the simulator named by edacrux.sim.executable with a configuration taken from the workspace, and an untrusted folder must not choose what gets executed. Workspace values for the SimCrux settings are ignored until you trust the folder; set them in your own user settings, or trust the folder to run regressions.",
   "crux.configuration.crossProbe.followWaveformSelection.description": "Reveal a signal's RTL declaration in the editor when you select it in a WaveCrux waveform panel in this window. Off by default: most clicks in a waveform are reading, not a request to navigate. Resolved through the stems index, so it lands only on declarations a tool wrote down; keyboard focus stays in the waveform.",

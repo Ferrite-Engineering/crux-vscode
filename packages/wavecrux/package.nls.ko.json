@@ -1,5 +1,5 @@
 {
-  "extension.displayName": "WaveCrux — RTL 파형 분석",
+  "extension.displayName": "WaveCrux: RTL 파형 분석",
   "extension.description": "VCD/FST/GHW를 편집기 탭에서 9종 프로토콜 디코딩, X 추적, 파형 비교, FSM 뷰, 스위칭 활동으로 분석하고 CXP로 LintCrux·SimCrux·NetCrux와 교차 프로브합니다.",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "선택 항목을 Crux 앱으로 보내기",

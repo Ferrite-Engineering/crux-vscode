@@ -27,5 +27,5 @@ export function fromStemsDescription(): string {
  * an answer — which is worth more than the one send this message appears in.
  */
 export function nameMatchDescription(): string {
-  return vscode.l10n.t('name match — a stems file would make this exact');
+  return vscode.l10n.t('name match; a stems file would make this exact');
 }

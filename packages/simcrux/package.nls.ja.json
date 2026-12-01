@@ -1,5 +1,5 @@
 {
-  "extension.displayName": "SimCrux — テストエクスプローラーの RTL リグレッション",
+  "extension.displayName": "SimCrux: テストエクスプローラーの RTL リグレッション",
   "extension.description": "simcrux.yaml を VSCode のテストツリーに変換し、リグレッションをタスクとして実行し、SymbiYosys の 5 つの判定を区別して保持し、失敗した証明の反例を隣の波形タブで開きます。",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "選択内容を Crux アプリに送信",
