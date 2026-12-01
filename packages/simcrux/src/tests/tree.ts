@@ -144,7 +144,7 @@ function messagesFor(row: SimTestRow): readonly string[] {
     // build that lost its formal reporting.
     lines.push(
       vscode.l10n.t(
-        'This row carries a riscv.formal.verdict this version of the extension does not recognise: {0}',
+        'This row carries a riscv.formal.verdict this version of the extension does not recognize: {0}',
         row.metrics['riscv.formal.verdict'] ?? '',
       ),
     );

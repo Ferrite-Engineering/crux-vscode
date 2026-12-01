@@ -91,7 +91,7 @@ export function simStatusLabel(status: SimTestStatus): string | undefined {
     case 'timeout':
       return vscode.l10n.t('timed out: SimCrux killed the job');
     case 'cancelled':
-      return vscode.l10n.t('cancelled');
+      return vscode.l10n.t('canceled');
     case 'unknown':
       return vscode.l10n.t('no verdict: the detector could not classify the run');
   }

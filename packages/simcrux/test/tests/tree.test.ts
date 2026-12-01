@@ -164,7 +164,7 @@ describe('buildSimTestTree — the formal verdict survives into the tree', () =>
       }),
     );
     const tree = buildSimTestTree({ project: { suites: [], tests: [] }, document, pathExists: () => false });
-    expect(nodeById(tree, 's/t')?.messages.join('\n')).toContain('does not recognise');
+    expect(nodeById(tree, 's/t')?.messages.join('\n')).toContain('does not recognize');
   });
 });
 
