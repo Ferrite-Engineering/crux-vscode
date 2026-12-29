@@ -47,8 +47,8 @@ env:
   # embed a known product version, not main, so these are release tags: BUMP
   # BOTH when a release moves to a new product version (they must match the
   # VERSION this pack ships). A manual dispatch can override either.
-  WAVECRUX_REF: "v1.2.0"
-  NETCRUX_REF: "v1.2.0"
+  WAVECRUX_REF: "v2.0.0"
+  NETCRUX_REF: "v2.0.0"
 
 jobs:
   version:
