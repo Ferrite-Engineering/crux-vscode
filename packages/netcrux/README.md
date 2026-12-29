@@ -78,9 +78,11 @@ your machine and opens the preview on the result.
 - **Errors** from Yosys and GHDL go to the Problems panel at their file and
   line. A run that fails leaves the last schematic that elaborated in the
   preview and says so.
-- **Reload on save.** Saving any file of the design (a source, the filelist,
-  the manifest, or a file in one of its include folders) elaborates it again
-  half a second later, and the open preview follows.
+- **Reload on save.** Once the preview is open, saving any file of the design
+  (a source, the filelist, the manifest, or a file in one of its include
+  folders) elaborates it again half a second later, and the preview follows.
+  If the first run failed or you cancelled it, saving does nothing until you
+  run **Open Schematic Preview** again.
 - **Which Yosys.** Set `netcrux.yosysPath` to a path or a program name. Empty
   looks for `yosys` on `PATH` and then in `/opt/homebrew/bin`, `/usr/local/bin`
   and `~/.local/bin`. GHDL is looked for beside that Yosys, then on `PATH`.

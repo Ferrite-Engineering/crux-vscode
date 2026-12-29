@@ -6,8 +6,9 @@ import {
   elaborationBudgetMs,
   NO_TOP_CHOICE,
 } from '../../src/elaborate/elaborate';
+import type { SpawnRequest, SpawnResult } from '../../src/elaborate/spawn';
 import { decideTop, parseHierarchyRoots, vhdlEntities, type TopDecider } from '../../src/elaborate/top';
-import { elaborationDeps, exited, FakeFs, FakeSpawner, rtlDesign, yosysOk } from './fakes';
+import { elaborationDeps, exited, FakeFs, FakeSpawner, jsonTarget, rtlDesign, yosysOk } from './fakes';
 
 /**
  * Yosys logs, verbatim from Homebrew Yosys 0.70+post on 2026-12-29
@@ -153,10 +154,57 @@ describe('one elaboration', () => {
     );
     const outcome = await elaborate(rtlDesign([SV('/w/gap.sv')]), NO_TOP_CHOICE, elaborationDeps(fs, spawner, { slang: true }));
     expect(outcome.kind).toBe('ok');
+    const commandFile = '/tmp/slang/netcrux-slang-000001/read-slang.f';
     expect(spawner.scripts()[1]).toBe(
-      'read_slang -f /tmp/slang/read-slang.f; hierarchy -check -auto-top; proc; write_json "/store/abc/top.v.json.partial"',
+      `read_slang -f ${commandFile}; hierarchy -check -auto-top; proc; write_json "/store/abc/top.v.json.partial"`,
     );
-    expect(fs.files.get('/tmp/slang/read-slang.f')).toBe('--single-unit\n"/w/gap.sv"\n');
+    expect(fs.written).toContainEqual([commandFile, '--single-unit\n"/w/gap.sv"\n']);
+    // The run's own folder is gone once Yosys has read it.
+    expect(fs.files.has(commandFile)).toBe(false);
+    expect(fs.tempDirs.size).toBe(0);
+  });
+
+  it('gives two slang runs at once their own command files, so neither elaborates the other design', async () => {
+    const fs = new FakeFs();
+    const read = new Map<string, { commandFile: string; text: string }>();
+    let arrived = 0;
+    let release: () => void = () => undefined;
+    const bothWritten = new Promise<void>((resolve) => (release = resolve));
+    const spawn = async (request: SpawnRequest): Promise<SpawnResult> => {
+      const script = request.args[request.args.indexOf('-p') + 1] ?? '';
+      const json = jsonTarget(request) ?? '';
+      const commandFile = /read_slang -f (\S+);/.exec(script)?.[1];
+      if (commandFile === undefined) {
+        const source = /read_verilog -sv "([^"]+)"/.exec(script)?.[1] ?? '';
+        return exited(1, SV_GAP.replace('/w/gap.sv', source));
+      }
+      // Hold each slang run until both have written their command file, then
+      // read it as Yosys would.
+      if (++arrived === 2) release();
+      await bothWritten;
+      read.set(json, { commandFile, text: await fs.readFile(commandFile) });
+      fs.files.set(json, '{"modules":{}}');
+      return exited(0);
+    };
+    const deps = (outputDir: string) => ({
+      ...elaborationDeps(fs, new FakeSpawner(fs, () => ({ result: exited(0) })), { slang: true }),
+      spawn,
+      outputDir,
+    });
+    const [a, b] = await Promise.all([
+      elaborate(rtlDesign([SV('/w/a.sv')]), NO_TOP_CHOICE, deps('/store/a')),
+      elaborate(rtlDesign([SV('/w/b.sv')]), NO_TOP_CHOICE, deps('/store/b')),
+    ]);
+    expect(a.kind).toBe('ok');
+    expect(b.kind).toBe('ok');
+    const forA = read.get('/store/a/top.v.json.partial');
+    const forB = read.get('/store/b/top.v.json.partial');
+    expect(forA?.commandFile).not.toBe(forB?.commandFile);
+    expect(forA?.commandFile.startsWith('/tmp/slang/netcrux-slang-')).toBe(true);
+    expect(forA?.text).toBe('--single-unit\n"/w/a.sv"\n');
+    expect(forB?.text).toBe('--single-unit\n"/w/b.sv"\n');
+    expect([...fs.files.keys()].filter((file) => file.startsWith('/tmp/slang/'))).toEqual([]);
+    expect(fs.tempDirs.size).toBe(0);
   });
 
   it('reports the read_verilog failure when this Yosys has no yosys-slang', async () => {
@@ -193,6 +241,28 @@ describe('one elaboration', () => {
       const outcome = await elaborate(rtlDesign([V('/w/top.v')]), NO_TOP_CHOICE, elaborationDeps(fs, spawner));
       expect(outcome.kind).toBe(kind);
     }
+  });
+
+  it('reports a file operation that fails instead of throwing, and keeps the last good netlist', async () => {
+    // A rename refused (the netlist held open on Windows, a full disk).
+    const locked = new FakeFs();
+    locked.files.set('/store/abc/top.v.json', 'last good');
+    locked.rename = () => Promise.reject(new Error('EPERM: operation not permitted, rename'));
+    const lockedRun = await elaborate(
+      rtlDesign([V('/w/top.v')]),
+      NO_TOP_CHOICE,
+      elaborationDeps(locked, new FakeSpawner(locked, (request) => yosysOk(request, SINGLE_LOG))),
+    );
+    expect(lockedRun).toEqual({ kind: 'io-failed', message: 'EPERM: operation not permitted, rename' });
+    expect(locked.files.get('/store/abc/top.v.json')).toBe('last good');
+
+    // The output folder cannot be made: nothing runs.
+    const readOnly = new FakeFs();
+    readOnly.mkdir = () => Promise.reject(new Error('EACCES: permission denied, mkdir'));
+    const spawner = new FakeSpawner(readOnly, (request) => yosysOk(request, SINGLE_LOG));
+    const readOnlyRun = await elaborate(rtlDesign([V('/w/top.v')]), NO_TOP_CHOICE, elaborationDeps(readOnly, spawner));
+    expect(readOnlyRun).toEqual({ kind: 'io-failed', message: 'EACCES: permission denied, mkdir' });
+    expect(spawner.requests).toEqual([]);
   });
 });
 

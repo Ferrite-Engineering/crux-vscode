@@ -140,5 +140,6 @@
   "Show Problems": "문제 표시",
   "Elaborating {0} with Yosys": "Yosys로 {0} 엘라보레이션 중",
   "Several modules could be the top of {0}. Which one?": "{0}의 최상위가 될 수 있는 모듈이 여러 개입니다. 어느 것을 사용할까요?",
-  "Several entities could be the top of {0}. Which one?": "{0}의 최상위가 될 수 있는 엔티티가 여러 개입니다. 어느 것을 사용할까요?"
+  "Several entities could be the top of {0}. Which one?": "{0}의 최상위가 될 수 있는 엔티티가 여러 개입니다. 어느 것을 사용할까요?",
+  "The schematic preview could not read or write its working files: {0}": "회로도 미리보기의 작업 파일을 읽거나 쓸 수 없습니다: {0}"
 }

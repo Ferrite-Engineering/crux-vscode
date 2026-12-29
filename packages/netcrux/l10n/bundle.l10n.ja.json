@@ -140,5 +140,6 @@
   "Show Problems": "問題を表示",
   "Elaborating {0} with Yosys": "Yosys で {0} をエラボレーション中",
   "Several modules could be the top of {0}. Which one?": "{0} のトップになり得るモジュールが複数あります。どれにしますか?",
-  "Several entities could be the top of {0}. Which one?": "{0} のトップになり得るエンティティが複数あります。どれにしますか?"
+  "Several entities could be the top of {0}. Which one?": "{0} のトップになり得るエンティティが複数あります。どれにしますか?",
+  "The schematic preview could not read or write its working files: {0}": "回路図プレビューの作業ファイルを読み書きできませんでした: {0}"
 }

@@ -140,5 +140,6 @@
   "Show Problems": "Show Problems",
   "Elaborating {0} with Yosys": "Elaborating {0} with Yosys",
   "Several modules could be the top of {0}. Which one?": "Several modules could be the top of {0}. Which one?",
-  "Several entities could be the top of {0}. Which one?": "Several entities could be the top of {0}. Which one?"
+  "Several entities could be the top of {0}. Which one?": "Several entities could be the top of {0}. Which one?",
+  "The schematic preview could not read or write its working files: {0}": "The schematic preview could not read or write its working files: {0}"
 }

@@ -9,6 +9,11 @@ import type { SpawnRequest, SpawnResult } from '../../src/elaborate/spawn';
 export class FakeFs implements ElaborationFs {
   readonly files = new Map<string, string>();
   readonly renamed: [string, string][] = [];
+  /** Every writeFile, in order, kept after the file is removed. */
+  readonly written: [string, string][] = [];
+  /** Folders made by mkdtemp and not yet removed. */
+  readonly tempDirs = new Set<string>();
+  private tempCount = 0;
 
   readFile = (fsPath: string): Promise<string> => {
     const text = this.files.get(fsPath);
@@ -16,7 +21,13 @@ export class FakeFs implements ElaborationFs {
   };
   writeFile = (fsPath: string, text: string): Promise<void> => {
     this.files.set(fsPath, text);
+    this.written.push([fsPath, text]);
     return Promise.resolve();
+  };
+  mkdtemp = (prefix: string): Promise<string> => {
+    const dir = `${prefix}${String(++this.tempCount).padStart(6, '0')}`;
+    this.tempDirs.add(dir);
+    return Promise.resolve(dir);
   };
   rename = (from: string, to: string): Promise<void> => {
     const text = this.files.get(from);
@@ -26,8 +37,11 @@ export class FakeFs implements ElaborationFs {
     this.renamed.push([from, to]);
     return Promise.resolve();
   };
+  /** A file, or a folder and every file under it. */
   remove = (fsPath: string): Promise<void> => {
     this.files.delete(fsPath);
+    for (const file of [...this.files.keys()]) if (file.startsWith(`${fsPath}/`)) this.files.delete(file);
+    this.tempDirs.delete(fsPath);
     return Promise.resolve();
   };
   size = (fsPath: string): Promise<number> => Promise.resolve(this.files.get(fsPath)?.length ?? 0);

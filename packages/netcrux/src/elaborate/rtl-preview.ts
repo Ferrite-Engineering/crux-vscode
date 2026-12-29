@@ -13,13 +13,18 @@
  *   replaces it.
  * - **Problems.** One `DiagnosticCollection`; each run replaces the files it
  *   reported last time.
- * - **Reload.** A save of a file of the design (or of a file inside one of
- *   its include folders) re-elaborates after a quiet period. A session ends
- *   when its preview tab closes.
+ * - **Reload.** Once its preview is shown, a save of a file of the design (or
+ *   of a file inside one of its include folders) re-elaborates after a quiet
+ *   period. A session ends when its preview tab closes, or when its first open
+ *   is cancelled or refused; a first open that failed keeps its problems in
+ *   the panel but reloads nothing until the command is run again.
+ * - **Working files.** Slang's command file goes in a folder each run makes
+ *   with `mkdtemp` and removes afterwards; a file operation that fails is
+ *   reported, never thrown into a save.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
-import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
@@ -124,12 +129,13 @@ function previewOpen(jsonPath: string): boolean {
 }
 
 interface LiveSession {
+  /** The key in the controller's map. */
+  readonly key: string;
+  /** Whether its preview has been opened (`session.shown`) decides whether a save reloads and a closed tab ends it. */
   readonly session: RtlPreviewSession;
   readonly jsonPath: string;
   /** Files this session put in the Problems panel last time. */
   reported: string[];
-  /** Whether its preview has been opened, so a closed tab ends it. */
-  previewShown: boolean;
 }
 
 /** The RTL preview: one per window. */
@@ -190,9 +196,9 @@ export class RtlPreviewController implements vscode.Disposable {
     const outputDir = path.join(storage.fsPath, 'schematic', outputFolderName(target));
     const jsonName = `${path.basename(target)}.json`;
     const live: LiveSession = {
+      key,
       jsonPath: path.join(outputDir, jsonName),
       reported: [],
-      previewShown: false,
       session: new RtlPreviewSession(target, {
         resolve: (t) => resolveDesign(t, designDeps),
         elaborate: async (design, chosen, signal) => {
@@ -214,7 +220,7 @@ export class RtlPreviewController implements vscode.Disposable {
               readFile: (fsPath) => readFile(fsPath, 'utf8'),
               writeFile: (fsPath, text) => writeFile(fsPath, text, 'utf8'),
               rename: (from, to) => rename(from, to),
-              remove: (fsPath) => rm(fsPath, { force: true }),
+              remove: (fsPath) => rm(fsPath, { force: true, recursive: true }),
               size: async (fsPath) => {
                 try {
                   return (await stat(fsPath)).size;
@@ -225,6 +231,7 @@ export class RtlPreviewController implements vscode.Disposable {
               mkdir: async (fsPath) => {
                 await mkdir(fsPath, { recursive: true });
               },
+              mkdtemp: (prefix) => mkdtemp(prefix),
             },
             pickTop: async (candidates, tool) => {
               const name = path.basename(design.target);
@@ -296,15 +303,23 @@ export class RtlPreviewController implements vscode.Disposable {
     await vscode.commands.executeCommand('vscode.openWith', uri, NETLIST_VIEW_TYPE, {
       viewColumn: fromEditor ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active,
     });
-    live.previewShown = true;
+    live.session.markShown();
+  }
+
+  /** End [live]: no more runs, its problems cleared, forgotten. */
+  private endSession(live: LiveSession): void {
+    live.session.dispose();
+    this.setDiagnostics(live, []);
+    if (this.sessions.get(live.key) === live) this.sessions.delete(live.key);
   }
 
   private async report(live: LiveSession, result: SessionRunResult, reason: 'open' | 'save'): Promise<void> {
     const { log } = this.registration;
     switch (result.kind) {
       case 'refused':
-        this.setDiagnostics(live, []);
         log(`   rtl preview refused: ${result.resolution.refusal.kind}`);
+        if (live.session.shown) this.setDiagnostics(live, []);
+        else this.endSession(live);
         void vscode.window.showErrorMessage(refusalMessage(result.resolution.refusal));
         return;
       case 'netlist':
@@ -321,14 +336,14 @@ export class RtlPreviewController implements vscode.Disposable {
     switch (outcome.kind) {
       case 'ok':
         this.setDiagnostics(live, outcome.messages);
-        if (reason === 'open' || !live.previewShown) {
+        if (reason === 'open' || !live.session.shown) {
           this.registration.recordFeature(RTL_PREVIEW_FEATURE);
           await this.openPreview(live, outcome.jsonPath);
         }
         return;
       case 'failed': {
         this.setDiagnostics(live, outcome.messages);
-        const lastGood = live.previewShown && previewOpen(live.jsonPath);
+        const lastGood = live.session.shown && previewOpen(live.jsonPath);
         const headline =
           outcome.summary !== undefined && outcome.summary.length > 0
             ? strings.failed(outcome.tool, outcome.summary)
@@ -378,7 +393,13 @@ export class RtlPreviewController implements vscode.Disposable {
       case 'invalid':
         void vscode.window.showErrorMessage(invalidRequestMessage(outcome.error));
         return;
+      case 'io-failed':
+        log(`   rtl preview: ${outcome.message}`);
+        void vscode.window.showErrorMessage(strings.ioFailed(outcome.message));
+        return;
       case 'cancelled':
+        // The user said no to a first open: nothing is kept for later saves.
+        if (!live.session.shown) this.endSession(live);
         return;
     }
   }
@@ -401,11 +422,9 @@ export class RtlPreviewController implements vscode.Disposable {
 
   /** End every session whose preview was shown and is no longer open. */
   private dropClosed(): void {
-    for (const [key, live] of this.sessions) {
-      if (!live.previewShown || previewOpen(live.jsonPath)) continue;
-      live.session.dispose();
-      this.setDiagnostics(live, []);
-      this.sessions.delete(key);
+    for (const live of [...this.sessions.values()]) {
+      if (!live.session.shown || previewOpen(live.jsonPath)) continue;
+      this.endSession(live);
     }
   }
 

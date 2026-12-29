@@ -51,11 +51,17 @@ export interface ElaborationFs {
   readonly readFile: (fsPath: string) => Promise<string>;
   readonly writeFile: (fsPath: string, text: string) => Promise<void>;
   readonly rename: (from: string, to: string) => Promise<void>;
+  /** Remove a file, or a folder and everything in it; nothing there is not an error. */
   readonly remove: (fsPath: string) => Promise<void>;
   /** Size in bytes, or 0 when the file cannot be read. */
   readonly size: (fsPath: string) => Promise<number>;
   readonly mkdir: (fsPath: string) => Promise<void>;
+  /** Make a new folder named [prefix] plus a unique suffix, as `fs.mkdtemp`; resolves to its path. */
+  readonly mkdtemp: (prefix: string) => Promise<string>;
 }
+
+/** The name, before mkdtemp's suffix, of the folder each slang run's command file goes in. */
+export const SLANG_FOLDER_PREFIX = 'netcrux-slang-';
 
 /** What one elaboration needs. */
 export interface ElaborationDeps {
@@ -67,7 +73,10 @@ export interface ElaborationDeps {
   readonly outputDir: string;
   /** The netlist's file name in [outputDir]. */
   readonly jsonName: string;
-  /** A folder whose path has no white space, for slang's command file; `undefined` when there is none. */
+  /**
+   * A folder whose path has no white space, in which each slang run makes its
+   * own folder for its command file; `undefined` when there is none.
+   */
   readonly slangDir: string | undefined;
   /** Whether this Yosys has yosys-slang (asked only when needed; cached by the caller). */
   readonly probeSlang: () => Promise<boolean>;
@@ -117,6 +126,8 @@ export type ElaborationOutcome =
   | { readonly kind: 'launch-failed'; readonly tool: 'Yosys' | 'GHDL'; readonly message: string }
   | { readonly kind: 'timeout'; readonly tool: 'Yosys' | 'GHDL'; readonly seconds: number }
   | { readonly kind: 'invalid'; readonly error: ScriptError }
+  /** The preview's own files could not be made, written or moved (storage full or unwritable, a locked netlist). */
+  | { readonly kind: 'io-failed'; readonly message: string }
   | { readonly kind: 'cancelled' };
 
 class Stop extends Error {
@@ -125,7 +136,12 @@ class Stop extends Error {
   }
 }
 
-/** Elaborate [design], with the tops [chosen] before. Never throws. */
+/**
+ * Elaborate [design], with the tops [chosen] before. Never throws: a file
+ * operation that fails (the output folder, slang's command file, the rename
+ * over the netlist) is an `io-failed` outcome, so a run started by a save is
+ * reported like any other.
+ */
 export async function elaborate(
   design: RtlDesign,
   chosen: TopChoice,
@@ -136,7 +152,7 @@ export async function elaborate(
   } catch (error) {
     if (error instanceof Stop) return error.outcome;
     if (error instanceof ScriptError) return { kind: 'invalid', error };
-    throw error;
+    return { kind: 'io-failed', message: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -238,16 +254,25 @@ async function run(design: RtlDesign, chosen: TopChoice, deps: ElaborationDeps):
       jsonPath: tempJson,
       logPath,
     };
+    // slang's command file goes in a folder of this run's own, made by
+    // mkdtemp (a fresh name, private to this user): two runs at once, from
+    // two previews or two windows, never read each other's file.
+    let slangFolder: string | undefined;
     let slangCommandFile: string | undefined;
     if (frontend === 'slang' && deps.slangDir !== undefined) {
-      slangCommandFile = path.join(deps.slangDir, 'read-slang.f');
-      await deps.fs.writeFile(slangCommandFile, buildSlangCommandFile(base));
+      slangFolder = await deps.fs.mkdtemp(path.join(deps.slangDir, SLANG_FOLDER_PREFIX));
+      slangCommandFile = path.join(slangFolder, 'read-slang.f');
     }
-    const args = buildYosysArguments({ ...base, frontend, slangCommandFile });
-    await deps.fs.remove(tempJson);
-    const result = await deps.spawn({ command: deps.yosys, args, cwd, timeoutMs: budgetMs, signal: deps.signal });
-    stopUnlessExited(result, 'Yosys', budgetMs);
-    return result;
+    try {
+      if (slangCommandFile !== undefined) await deps.fs.writeFile(slangCommandFile, buildSlangCommandFile(base));
+      const args = buildYosysArguments({ ...base, frontend, slangCommandFile });
+      await deps.fs.remove(tempJson);
+      const result = await deps.spawn({ command: deps.yosys, args, cwd, timeoutMs: budgetMs, signal: deps.signal });
+      stopUnlessExited(result, 'Yosys', budgetMs);
+      return result;
+    } finally {
+      if (slangFolder !== undefined) await deps.fs.remove(slangFolder).catch(() => undefined);
+    }
   };
 
   let frontend: YosysFrontend = 'verilog';

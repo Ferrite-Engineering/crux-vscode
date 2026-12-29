@@ -140,5 +140,6 @@
   "Show Problems": "显示问题",
   "Elaborating {0} with Yosys": "正在用 Yosys 细化 {0}",
   "Several modules could be the top of {0}. Which one?": "{0} 有多个模块可以作为顶层。选择哪一个？",
-  "Several entities could be the top of {0}. Which one?": "{0} 有多个实体可以作为顶层。选择哪一个？"
+  "Several entities could be the top of {0}. Which one?": "{0} 有多个实体可以作为顶层。选择哪一个？",
+  "The schematic preview could not read or write its working files: {0}": "原理图预览无法读写其工作文件：{0}"
 }

@@ -1,6 +1,6 @@
 /**
  * One RTL preview over its lifetime: the first elaboration, then one per save
- * of a file of the design, debounced.
+ * of a file of the design, debounced, once the preview has been shown.
  *
  * The session keeps the tops the user chose ([TopChoice]), so a save
  * re-elaborates without asking again, and runs one elaboration at a time: a
@@ -39,6 +39,7 @@ export class RtlPreviewSession {
   private timer: unknown;
   private lastDesign: RtlDesign | undefined;
   private disposed = false;
+  private previewShown = false;
 
   constructor(
     readonly target: string,
@@ -53,6 +54,16 @@ export class RtlPreviewSession {
   /** The design of the last run that resolved one. */
   get design(): RtlDesign | undefined {
     return this.lastDesign;
+  }
+
+  /** Whether the preview has been opened on this session's netlist. */
+  get shown(): boolean {
+    return this.previewShown;
+  }
+
+  /** The preview is open: from now on a save of a design file elaborates again. */
+  markShown(): void {
+    this.previewShown = true;
   }
 
   /** Whether [fsPath] (a real path) is a file of the design, or lies in one of its include folders. */
@@ -94,9 +105,14 @@ export class RtlPreviewSession {
     return result;
   }
 
-  /** A file of the design was saved: elaborate again after the quiet period. */
+  /**
+   * A file of the design was saved: elaborate again after the quiet period.
+   * Only once a preview has been shown: a first open that was cancelled, or
+   * that failed, does not keep running Yosys (or asking for a top) on every
+   * save; the command run again starts over.
+   */
   saved(): void {
-    if (this.disposed) return;
+    if (this.disposed || !this.previewShown) return;
     if (this.timer !== undefined) this.deps.clearTimer(this.timer);
     this.timer = this.deps.setTimer(() => {
       this.timer = undefined;

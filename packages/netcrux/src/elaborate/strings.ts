@@ -116,4 +116,6 @@ export const strings = {
   progressTitle: (name: string): string => vscode.l10n.t('Elaborating {0} with Yosys', name),
   pickModule: (name: string): string => vscode.l10n.t('Several modules could be the top of {0}. Which one?', name),
   pickEntity: (name: string): string => vscode.l10n.t('Several entities could be the top of {0}. Which one?', name),
+  ioFailed: (message: string): string =>
+    vscode.l10n.t('The schematic preview could not read or write its working files: {0}', message),
 };

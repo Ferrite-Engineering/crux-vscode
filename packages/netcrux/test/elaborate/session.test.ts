@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DesignResolution } from '../../src/elaborate/design';
 import { elaborate } from '../../src/elaborate/elaborate';
 import { RtlPreviewSession, SAVE_DEBOUNCE_MS, type SessionRunResult } from '../../src/elaborate/session';
-import { elaborationDeps, FakeFs, FakeSpawner, rtlDesign, yosysOk } from './fakes';
+import { elaborationDeps, exited, FakeFs, FakeSpawner, rtlDesign, yosysOk } from './fakes';
 
 // Homebrew Yosys 0.70+post, `hierarchy -check -auto-top` over two_tops.v (verbatim).
 const TIE_LOG = `root of   0 design levels: lonely
@@ -40,11 +40,13 @@ function setup(resolution: DesignResolution, picks: (string | undefined)[] = [])
   const reports: [SessionRunResult, 'open' | 'save'][] = [];
   let settle: () => void = () => undefined;
   let reported = new Promise<void>((resolve) => (settle = resolve));
-  const session = new RtlPreviewSession('/w/two_tops.v', {
+  const session: RtlPreviewSession = new RtlPreviewSession('/w/two_tops.v', {
     resolve: () => Promise.resolve(resolution),
     elaborate: (design, chosen, signal) => elaborate(design, chosen, { ...deps, signal }),
     report: (result, reason) => {
       reports.push([result, reason]);
+      // As the controller does: a netlist that elaborated is opened in the preview.
+      if (result.kind === 'elaborated' && result.outcome.kind === 'ok') session.markShown();
       settle();
       reported = new Promise<void>((resolve) => (settle = resolve));
       return Promise.resolve();
@@ -99,6 +101,43 @@ describe('a preview session', () => {
     timers.fireAll();
     await report;
     expect(spawner.requests.length - before).toBe(1);
+  });
+
+  it('does not run again on save, or ask again, after the top question on the first open was dismissed', async () => {
+    const { session, spawner, deps, timers, reports } = setup(rtlDesign([{ path: '/w/two_tops.v', language: 'verilog' }]), [
+      undefined,
+      'alpha',
+    ]);
+    await session.run('open');
+    expect(reports.map(([result]) => result.kind === 'elaborated' && result.outcome.kind)).toEqual(['cancelled']);
+    expect(session.shown).toBe(false);
+    const spawned = spawner.requests.length;
+
+    session.saved();
+    expect(timers.pending.size).toBe(0);
+    timers.fireAll();
+    await Promise.resolve();
+    expect(spawner.requests).toHaveLength(spawned);
+    expect(deps.asked).toHaveLength(1);
+    expect(reports).toHaveLength(1);
+  });
+
+  it('does not run again on save after a first open that failed', async () => {
+    const fs = new FakeFs();
+    const spawner = new FakeSpawner(fs, () => ({ result: exited(1, "/w/bad.v:8: ERROR: syntax error, unexpected ';'\n") }));
+    const deps = elaborationDeps(fs, spawner);
+    const timers = new ManualTimers();
+    const session = new RtlPreviewSession('/w/bad.v', {
+      resolve: () => Promise.resolve(rtlDesign([{ path: '/w/bad.v', language: 'verilog' }])),
+      elaborate: (design, chosen, signal) => elaborate(design, chosen, { ...deps, signal }),
+      report: () => Promise.resolve(),
+      setTimer: timers.set,
+      clearTimer: timers.clear,
+    });
+    await session.run('open');
+    session.saved();
+    expect(timers.pending.size).toBe(0);
+    expect(spawner.requests).toHaveLength(1);
   });
 
   it('reports a refused design and runs nothing', async () => {
