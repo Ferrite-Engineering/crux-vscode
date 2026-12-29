@@ -146,12 +146,22 @@
           "command": "netcrux.openSchematicPreview",
           "when": "netcrux.isYosysNetlist && resourceExtname == .json",
           "group": "netcrux@2"
+        },
+        {
+          "command": "netcrux.openSchematicPreview",
+          "when": "isWorkspaceTrusted && resourceScheme == file && (resourceExtname =~ /^\\.(v|sv|svh|vhd|vhdl|f)$/i || resourceFilename =~ /\\.crux-project$/i)",
+          "group": "netcrux@2"
         }
       ],
       "explorer/context": [
         {
           "command": "netcrux.openSchematicPreview",
           "when": "resourceExtname == .json",
+          "group": "netcrux@1"
+        },
+        {
+          "command": "netcrux.openSchematicPreview",
+          "when": "isWorkspaceTrusted && resourceScheme == file && (resourceExtname =~ /^\\.(v|sv|svh|vhd|vhdl|f)$/i || resourceFilename =~ /\\.crux-project$/i)",
           "group": "netcrux@1"
         }
       ],
@@ -182,7 +192,7 @@
       "commandPalette": [
         {
           "command": "netcrux.openSchematicPreview",
-          "when": "resourceExtname == .json || activeCustomEditorId == netcrux.schematic"
+          "when": "resourceExtname == .json || activeCustomEditorId == netcrux.schematic || (isWorkspaceTrusted && resourceScheme == file && (resourceExtname =~ /^\\.(v|sv|svh|vhd|vhdl|f)$/i || resourceFilename =~ /\\.crux-project$/i))"
         },
         {
           "command": "netcrux.openInNetCrux",
@@ -226,6 +236,12 @@
           "minimum": 1,
           "maximum": 256,
           "markdownDescription": "%crux.configuration.preview.maxFileSizeMB.description%"
+        },
+        "netcrux.yosysPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%crux.configuration.yosysPath.description%"
         }
       }
     },

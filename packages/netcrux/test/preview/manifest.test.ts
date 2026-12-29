@@ -77,6 +77,51 @@ describe('the manifest', () => {
     for (const key of referencedNlsKeys(manifest)) expect(nls[key], key).toBeTruthy();
   });
 
+  it('puts "Open Schematic Preview" on RTL, filelists and manifests in the explorer and the editor, only when trusted', () => {
+    const rtlEntry = (menu: string) =>
+      manifest.contributes.menus[menu]?.find(
+        (item) => item.command === OPEN_PREVIEW_COMMAND && (item.when ?? '').includes('crux-project'),
+      );
+    for (const menu of ['explorer/context', 'editor/context']) {
+      const when = rtlEntry(menu)?.when ?? '';
+      expect(when, menu).toContain('isWorkspaceTrusted');
+      expect(when, menu).toContain('resourceScheme == file');
+      // The when-clause regex, exercised on the extensions the brief names.
+      const extension = /resourceExtname =~ \/(.+?)\/i/.exec(when)?.[1] ?? '';
+      const extensionPattern = new RegExp(extension, 'i');
+      for (const ext of ['.v', '.sv', '.svh', '.vhd', '.vhdl', '.f', '.SV']) {
+        expect(extensionPattern.test(ext), `${menu} ${ext}`).toBe(true);
+      }
+      for (const ext of ['.json', '.vcd', '.vh', '.fst', '.vx']) {
+        expect(extensionPattern.test(ext), `${menu} ${ext}`).toBe(false);
+      }
+      const manifestPattern = new RegExp(/resourceFilename =~ \/(.+?)\/i/.exec(when)?.[1] ?? '', 'i');
+      expect(manifestPattern.test('uart.crux-project'), menu).toBe(true);
+      expect(manifestPattern.test('.crux-project'), menu).toBe(true);
+      expect(manifestPattern.test('notes.crux-project.txt'), menu).toBe(false);
+    }
+  });
+
+  it('carries the Yosys setting as a machine setting a workspace cannot set', () => {
+    const setting = manifest.contributes.configuration.properties['netcrux.yosysPath'] as
+      | { default: unknown; scope?: string; markdownDescription?: string }
+      | undefined;
+    expect(setting?.default).toBe('');
+    expect(setting?.scope).toBe('machine');
+    expect(setting?.markdownDescription).toBe('%crux.configuration.yosysPath.description%');
+    expect(nls['crux.configuration.yosysPath.description']).toContain('Engines setting is not read');
+  });
+
+  it('translates every manifest string in every shipped locale', () => {
+    for (const locale of ['zh-hans', 'ja', 'ko']) {
+      const translated = JSON.parse(readFileSync(path.join(root, `package.nls.${locale}.json`), 'utf8')) as Record<
+        string,
+        string
+      >;
+      for (const key of referencedNlsKeys(manifest)) expect(translated[key], `${locale} ${key}`).toBeTruthy();
+    }
+  });
+
   it('refuses to package without the viewer it embeds', () => {
     expect(manifest.scripts['package']).toContain('build-netcrux-web.mjs --check');
     expect(manifest.scripts['build:web']).toContain('build-netcrux-web.mjs');

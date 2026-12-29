@@ -3,7 +3,8 @@
 **See a Yosys netlist as a schematic without leaving the editor, and ask "what
 drives this?" with the cursor already on the signal.**
 
-Open a Yosys JSON netlist and NetCrux draws it as a schematic next to your RTL:
+Open a Yosys JSON netlist, or right-click your Verilog, SystemVerilog or VHDL
+and let your own Yosys elaborate it, and NetCrux draws it as a schematic next to your RTL:
 hierarchy, search, Cone View, and a click on any element to open its source line.
 Too big for the preview, or you want the Pro features? One click hands it to the
 NetCrux desktop app. Select an identifier in Verilog, SystemVerilog or VHDL, run
@@ -43,8 +44,56 @@ In the preview:
 - It follows your VS Code theme, reloads when a synthesis run rewrites the
   netlist, and works offline: the viewer is bundled, nothing is fetched.
 
-The viewer is the same NetCrux web viewer that runs in a browser. Elaborating
-Verilog, SystemVerilog or VHDL into a netlist stays in the desktop app.
+The viewer is the same NetCrux web viewer that runs in a browser.
+
+### From Verilog, SystemVerilog or VHDL
+
+Right-click a `.v`, `.sv`, `.svh`, `.vhd` or `.vhdl` file, a `.f` filelist or a
+`.crux-project` manifest, in the Explorer or in the editor, and choose **Open
+Schematic Preview**. The extension elaborates it with the Yosys installed on
+your machine and opens the preview on the result.
+
+- **The design.** A source file is a design of one file. A `.f` filelist is
+  read as NetCrux reads it: sources relative to the filelist, nested `-f`
+  filelists, `+define+`, `+incdir+`, `-v` cell models, `//` and `#` comments
+  and `$VAR` expansion. A `.crux-project` manifest gives `design.sources` and
+  `design.top`; if it names a netlist under `artifacts.netlist`, that netlist
+  opens as it is. A Liberty library is refused.
+- **Your folders only.** The file you chose and every file the filelist or
+  manifest names must be inside a folder you have opened; otherwise nothing is
+  elaborated and the message names the file.
+- **The run.** Elaboration is NetCrux's: `read_verilog` for Verilog,
+  `read_verilog -sv` for SystemVerilog, `hierarchy -check`, `proc`,
+  `write_json`. VHDL is first turned into Verilog by
+  `ghdl --synth --out=verilog`. When Yosys's own reader stops at a
+  SystemVerilog construct it does not support and your Yosys has yosys-slang,
+  the design is read again with `read_slang`. A progress notification shows
+  the run and can cancel it; a run that takes longer than NetCrux's time budget
+  (at least 30 seconds, more for large sources) is stopped.
+- **The top module.** Yosys picks the module at the root of the deepest
+  hierarchy. When two or more roots are equally deep, you are asked which one,
+  and the answer is kept for that design until you run the command again. A
+  manifest's `design.top` is used as given. For VHDL, GHDL picks the top
+  entity, and you are asked when it cannot.
+- **Errors** from Yosys and GHDL go to the Problems panel at their file and
+  line. A run that fails leaves the last schematic that elaborated in the
+  preview and says so.
+- **Reload on save.** Saving any file of the design (a source, the filelist,
+  the manifest, or a file in one of its include folders) elaborates it again
+  half a second later, and the open preview follows.
+- **Which Yosys.** Set `netcrux.yosysPath` to a path or a program name. Empty
+  looks for `yosys` on `PATH` and then in `/opt/homebrew/bin`, `/usr/local/bin`
+  and `~/.local/bin`. GHDL is looked for beside that Yosys, then on `PATH`.
+  NetCrux Desktop's own Engines setting is not read. The
+  [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) has all three
+  tools.
+- **Trusted folders only.** Running Yosys is executing a program, so the menu
+  entry is hidden and the command refuses in a folder you have not trusted.
+
+Paths and defines that Yosys cannot take in a script are refused before
+anything runs: a double quote, a semicolon or a line break anywhere, and white
+space in an include folder or a define. The netlist is written to the
+extension's own storage, never into your folders.
 
 ### Open in NetCrux
 
@@ -141,6 +190,7 @@ confirm it.
 | `edacrux.crossProbe.revealSelection` | `true` | Bring the matching tab forward when a connected Crux app announces a selection |
 | `edacrux.crossProbe.openSourceFocusesEditor` | `true` | Move the cursor into the editor when a peer asks to open a source location |
 | `netcrux.preview.maxFileSizeMB` | `100` | The largest netlist, in MB, the schematic preview loads; a larger one is offered to NetCrux Desktop instead (1 to 256) |
+| `netcrux.yosysPath` | empty | The Yosys **Open Schematic Preview** runs on RTL: a path, or a name looked up on `PATH`. Empty searches `PATH` and the usual tool folders. A machine setting: a workspace cannot change it |
 | `edacrux.crossProbe.followWaveformSelection` | `false` | Contributed by WaveCrux, so it appears once WaveCrux is installed: reveal a signal's RTL declaration when you select it in a waveform tab in this window |
 
 ## Commands
@@ -155,21 +205,22 @@ confirm it.
 | Highlight Selection in Crux App | `edacrux.highlightSelectionInPeer` |
 | Open Capabilities Panel | `edacrux.openCapabilitiesPanel` |
 
-## What this extension does not do — stated plainly
+## What this extension does not do
 
-- **It does not elaborate your RTL.** The preview draws a netlist that already
-  exists. Running Yosys over Verilog, SystemVerilog or VHDL, the Pro features
-  and anything past the preview's size limit are the job of
+- **It does not bundle an engine.** The RTL preview runs the Yosys and GHDL you
+  installed; the extension carries neither. The Pro features and anything past
+  the preview's size limit are the job of
   [NetCrux Desktop](https://netcrux.app/), and the extension offers to open it
   for you.
 - **It advertises no inbound capabilities**, because a NetCrux-only VSCode
   window genuinely has nothing to highlight. It will not accept a request it
   cannot honour just to look well-connected.
 - **Restricted workspaces.** It runs with limited support in a folder you
-  have not trusted, and nothing is held back: it reads the source, stems and
-  netlist files you open, draws a netlist with its own bundled viewer, and
-  sends selections to a NetCrux app already running on this machine. It never
-  runs a program named by workspace content.
+  have not trusted: it reads the source, stems and netlist files you open,
+  draws a netlist with its own bundled viewer, and sends selections to a
+  NetCrux app already running on this machine. **Open Schematic Preview** on
+  RTL, which runs Yosys, waits until you trust the folder. It never runs a
+  program named by workspace content.
 
 ## Telemetry
 

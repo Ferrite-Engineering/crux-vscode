@@ -1,0 +1,284 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BUDGET_CEILING_MS,
+  BUDGET_FLOOR_MS,
+  elaborate,
+  elaborationBudgetMs,
+  NO_TOP_CHOICE,
+} from '../../src/elaborate/elaborate';
+import { decideTop, parseHierarchyRoots, vhdlEntities, type TopDecider } from '../../src/elaborate/top';
+import { elaborationDeps, exited, FakeFs, FakeSpawner, rtlDesign, yosysOk } from './fakes';
+
+/**
+ * Yosys logs, verbatim from Homebrew Yosys 0.70+post on 2026-12-29
+ * (`hierarchy -check -auto-top` over the files named).
+ */
+// two_tops.v: alpha and beta each instantiate leaf; lonely stands alone.
+const TIE_LOG = `2.1. Finding top of design hierarchy..
+root of   0 design levels: lonely
+root of   1 design levels: beta
+root of   1 design levels: alpha
+root of   0 design levels: leaf
+Automatically selected beta as design top module.
+`;
+// warn.v: one module.
+const SINGLE_LOG = `2.1. Finding top of design hierarchy..
+root of   0 design levels: top
+Automatically selected top as design top module.
+`;
+// gap.sv under read_verilog -sv.
+const SV_GAP = "/w/gap.sv:5: ERROR: syntax error, unexpected TOK_IMPORT, expecting '#' or '(' or ';'\n";
+// GHDL 6.0.0 over good.vhd and warnghdl.vhd with `-e` and no unit.
+const GHDL_NO_TOP = 'ghdl:error: no top unit found\n';
+const GHDL_LOWERED = 'module good\n  (input  a,\n   input  b,\n   output y);\n  assign y = a & b;\nendmodule\n';
+
+const V = (path: string) => ({ path, language: 'verilog' as const });
+const SV = (path: string) => ({ path, language: 'systemverilog' as const });
+const VHDL = (path: string) => ({ path, language: 'vhdl' as const });
+
+describe('the top', () => {
+  it('reads the roots hierarchy -auto-top logged', () => {
+    expect(parseHierarchyRoots(TIE_LOG)).toEqual([
+      { module: 'lonely', levels: 0 },
+      { module: 'beta', levels: 1 },
+      { module: 'alpha', levels: 1 },
+      { module: 'leaf', levels: 0 },
+    ]);
+  });
+
+  it('takes the single deepest root and asks about a tie', () => {
+    expect(decideTop(parseHierarchyRoots(SINGLE_LOG))).toEqual({ kind: 'auto', top: 'top' });
+    expect(decideTop(parseHierarchyRoots(TIE_LOG))).toEqual({ kind: 'ambiguous', candidates: ['alpha', 'beta'] });
+    expect(decideTop([])).toEqual({ kind: 'auto', top: undefined });
+    // A testbench over the design is deeper than the design: no question.
+    expect(
+      decideTop([
+        { module: 'tb', levels: 2 },
+        { module: 'helper', levels: 0 },
+      ]),
+    ).toEqual({ kind: 'auto', top: 'tb' });
+  });
+
+  it('lists the entities a VHDL file declares, not commented-out ones', () => {
+    expect(vhdlEntities('library ieee;\nentity good is\n port (a : in bit);\nend entity;\n-- entity old is\nENTITY Other IS\nend;')).toEqual([
+      'good',
+      'Other',
+    ]);
+  });
+});
+
+describe('the time budget', () => {
+  it('is NetCrux budget: 256 KiB a second, between 30 s and 12 h', () => {
+    expect(elaborationBudgetMs(0)).toBe(BUDGET_FLOOR_MS);
+    expect(elaborationBudgetMs(256 * 1024 * 60)).toBe(60_000);
+    expect(elaborationBudgetMs(Number.MAX_SAFE_INTEGER)).toBe(BUDGET_CEILING_MS);
+  });
+});
+
+describe('one elaboration', () => {
+  it('elaborates one file with the top Yosys picks, and replaces the netlist only at the end', async () => {
+    const fs = new FakeFs();
+    const spawner = new FakeSpawner(fs, (request) => yosysOk(request, SINGLE_LOG));
+    const deps = elaborationDeps(fs, spawner);
+    const outcome = await elaborate(rtlDesign([V('/w/top.v')]), NO_TOP_CHOICE, deps);
+    expect(outcome).toMatchObject({ kind: 'ok', jsonPath: '/store/abc/top.v.json', chosen: { top: undefined } });
+    expect(spawner.requests).toHaveLength(1);
+    expect(spawner.requests[0]).toMatchObject({ command: '/tools/yosys', cwd: '/w' });
+    expect(spawner.scripts()[0]).toBe(
+      'read_verilog "/w/top.v"; hierarchy -check -auto-top; proc; write_json "/store/abc/top.v.json.partial"',
+    );
+    expect(fs.renamed).toEqual([['/store/abc/top.v.json.partial', '/store/abc/top.v.json']]);
+    expect(deps.asked).toEqual([]);
+  });
+
+  it('asks when two roots tie, and elaborates again at the one chosen', async () => {
+    const fs = new FakeFs();
+    const spawner = new FakeSpawner(fs, (request) => yosysOk(request, TIE_LOG));
+    const deps = elaborationDeps(fs, spawner, { picks: ['alpha'] });
+    const outcome = await elaborate(rtlDesign([V('/w/two_tops.v')]), NO_TOP_CHOICE, deps);
+    expect(deps.asked).toEqual([['alpha', 'beta']]);
+    expect(spawner.scripts().map((s) => /hierarchy [^;]+/.exec(s)?.[0])).toEqual([
+      'hierarchy -check -auto-top',
+      'hierarchy -check -top alpha',
+    ]);
+    expect(outcome).toMatchObject({ kind: 'ok', chosen: { top: 'alpha' } });
+  });
+
+  it('stops without touching the netlist when the question is dismissed', async () => {
+    const fs = new FakeFs();
+    fs.files.set('/store/abc/top.v.json', 'last good');
+    const spawner = new FakeSpawner(fs, (request) => yosysOk(request, TIE_LOG));
+    const deps = elaborationDeps(fs, spawner, { picks: [undefined] });
+    const outcome = await elaborate(rtlDesign([V('/w/two_tops.v')]), NO_TOP_CHOICE, deps);
+    expect(outcome).toEqual({ kind: 'cancelled' });
+    expect(spawner.requests).toHaveLength(1);
+    expect(fs.files.get('/store/abc/top.v.json')).toBe('last good');
+  });
+
+  it('uses a top chosen before, or the manifest top, without asking', async () => {
+    for (const [chosen, designTop] of [
+      [{ top: 'beta', vhdlUnit: undefined }, undefined],
+      [NO_TOP_CHOICE, 'beta'],
+    ] as const) {
+      const fs = new FakeFs();
+      const spawner = new FakeSpawner(fs, (request) => yosysOk(request, ''));
+      const deps = elaborationDeps(fs, spawner);
+      const outcome = await elaborate(rtlDesign([V('/w/two_tops.v')], { top: designTop }), chosen, deps);
+      expect(spawner.scripts()[0]).toContain('hierarchy -check -top beta');
+      expect(deps.asked).toEqual([]);
+      expect(outcome).toMatchObject({ kind: 'ok', chosen: { top: 'beta' } });
+    }
+  });
+
+  it('reports a failed run with its messages, and keeps the last good netlist', async () => {
+    const fs = new FakeFs();
+    fs.files.set('/store/abc/top.v.json', 'last good');
+    const spawner = new FakeSpawner(fs, () => ({ result: exited(1, "/w/bad.v:8: ERROR: syntax error, unexpected ';'\n") }));
+    const outcome = await elaborate(rtlDesign([V('/w/bad.v')]), NO_TOP_CHOICE, elaborationDeps(fs, spawner));
+    expect(outcome).toMatchObject({
+      kind: 'failed',
+      tool: 'Yosys',
+      exitCode: 1,
+      summary: "syntax error, unexpected ';'",
+      messages: [{ file: '/w/bad.v', line: 8, severity: 'error' }],
+    });
+    expect(fs.renamed).toEqual([]);
+    expect(fs.files.get('/store/abc/top.v.json')).toBe('last good');
+  });
+
+  it('reads the design again with read_slang when read_verilog stops at a construct it lacks', async () => {
+    const fs = new FakeFs();
+    const spawner = new FakeSpawner(fs, (request, index) =>
+      index === 0 ? { result: exited(1, SV_GAP) } : yosysOk(request, SINGLE_LOG),
+    );
+    const outcome = await elaborate(rtlDesign([SV('/w/gap.sv')]), NO_TOP_CHOICE, elaborationDeps(fs, spawner, { slang: true }));
+    expect(outcome.kind).toBe('ok');
+    expect(spawner.scripts()[1]).toBe(
+      'read_slang -f /tmp/slang/read-slang.f; hierarchy -check -auto-top; proc; write_json "/store/abc/top.v.json.partial"',
+    );
+    expect(fs.files.get('/tmp/slang/read-slang.f')).toBe('--single-unit\n"/w/gap.sv"\n');
+  });
+
+  it('reports the read_verilog failure when this Yosys has no yosys-slang', async () => {
+    const fs = new FakeFs();
+    const spawner = new FakeSpawner(fs, () => ({ result: exited(1, SV_GAP) }));
+    const outcome = await elaborate(rtlDesign([SV('/w/gap.sv')]), NO_TOP_CHOICE, elaborationDeps(fs, spawner, { slang: false }));
+    expect(outcome).toMatchObject({ kind: 'failed', tool: 'Yosys' });
+    expect(spawner.requests).toHaveLength(1);
+  });
+
+  it('does not retry an ordinary error with read_slang', async () => {
+    const fs = new FakeFs();
+    const spawner = new FakeSpawner(fs, () => ({ result: exited(1, "/w/bad.v:8: ERROR: syntax error, unexpected ';'\n") }));
+    await elaborate(rtlDesign([V('/w/bad.v')]), NO_TOP_CHOICE, elaborationDeps(fs, spawner, { slang: true }));
+    expect(spawner.requests).toHaveLength(1);
+  });
+
+  it('refuses a path Yosys cannot be given, before running anything', async () => {
+    const fs = new FakeFs();
+    const spawner = new FakeSpawner(fs, (request) => yosysOk(request));
+    const outcome = await elaborate(rtlDesign([V('/w/a";b.v')]), NO_TOP_CHOICE, elaborationDeps(fs, spawner));
+    expect(outcome.kind).toBe('invalid');
+    expect(spawner.requests).toEqual([]);
+  });
+
+  it('says how a run that did not exit ended', async () => {
+    for (const [result, kind] of [
+      [{ kind: 'timeout', stderr: '' }, 'timeout'],
+      [{ kind: 'cancelled' }, 'cancelled'],
+      [{ kind: 'launch-failed', message: 'ENOENT' }, 'launch-failed'],
+    ] as const) {
+      const fs = new FakeFs();
+      const spawner = new FakeSpawner(fs, () => ({ result }));
+      const outcome = await elaborate(rtlDesign([V('/w/top.v')]), NO_TOP_CHOICE, elaborationDeps(fs, spawner));
+      expect(outcome.kind).toBe(kind);
+    }
+  });
+});
+
+describe('VHDL', () => {
+  it('is lowered by ghdl --synth into the output folder, then read as Verilog', async () => {
+    const fs = new FakeFs();
+    fs.files.set('/w/good.vhd', 'entity good is\nend entity;\n');
+    const spawner = new FakeSpawner(fs, (request) =>
+      request.command === '/tools/ghdl'
+        ? { result: exited(0, 'ghdl:note: top entity is "good"\n', GHDL_LOWERED) }
+        : yosysOk(request, SINGLE_LOG),
+    );
+    const deps = elaborationDeps(fs, spawner);
+    const outcome = await elaborate(rtlDesign([VHDL('/w/good.vhd')]), NO_TOP_CHOICE, deps);
+    expect(spawner.requests[0]).toMatchObject({
+      command: '/tools/ghdl',
+      args: ['--synth', '--out=verilog', '/w/good.vhd', '-e'],
+      stdoutFile: '/store/abc/lowered-vhdl.v',
+      cwd: '/w',
+    });
+    expect(spawner.scripts()[0]).toBe(
+      'read_verilog "/store/abc/lowered-vhdl.v"; hierarchy -check -auto-top; proc; write_json "/store/abc/top.v.json.partial"',
+    );
+    // GHDL's success note is not a problem.
+    expect(outcome).toMatchObject({ kind: 'ok', messages: [] });
+  });
+
+  it('asks which entity when GHDL finds no single root, and lowers again with it', async () => {
+    const fs = new FakeFs();
+    fs.files.set('/w/good.vhd', 'entity good is\nend entity;\n');
+    fs.files.set('/w/warnghdl.vhd', 'entity warnghdl is\nend entity;\n');
+    const spawner = new FakeSpawner(fs, (request, index) => {
+      if (request.command !== '/tools/ghdl') return yosysOk(request, SINGLE_LOG);
+      return index === 0 ? { result: exited(1, GHDL_NO_TOP) } : { result: exited(0, '', GHDL_LOWERED) };
+    });
+    const deps = elaborationDeps(fs, spawner, { picks: ['good'] });
+    const outcome = await elaborate(rtlDesign([VHDL('/w/good.vhd'), VHDL('/w/warnghdl.vhd')]), NO_TOP_CHOICE, deps);
+    expect(deps.asked).toEqual([['good', 'warnghdl']]);
+    expect(spawner.requests[1]?.args).toEqual(['--synth', '--out=verilog', '/w/good.vhd', '/w/warnghdl.vhd', '-e', 'good']);
+    expect(spawner.scripts()[0]).toContain('hierarchy -check -top good');
+    expect(outcome).toMatchObject({ kind: 'ok', chosen: { top: 'good', vhdlUnit: 'good' } });
+  });
+
+  it('says GHDL is missing rather than reading VHDL some other way', async () => {
+    const fs = new FakeFs();
+    const spawner = new FakeSpawner(fs, (request) => yosysOk(request));
+    const outcome = await elaborate(rtlDesign([VHDL('/w/good.vhd')]), NO_TOP_CHOICE, elaborationDeps(fs, spawner, { ghdl: undefined }));
+    expect(outcome).toEqual({ kind: 'ghdl-missing' });
+    expect(spawner.requests).toEqual([]);
+  });
+
+  it('reports a GHDL error with its location and runs no Yosys', async () => {
+    const fs = new FakeFs();
+    const spawner = new FakeSpawner(fs, () => ({
+      result: exited(1, '/w/sem.vhd:10:8:error: no declaration for "undeclared_signal"\n  y <= undeclared_signal;\n       ^\n'),
+    }));
+    const outcome = await elaborate(rtlDesign([VHDL('/w/sem.vhd')]), NO_TOP_CHOICE, elaborationDeps(fs, spawner));
+    expect(outcome).toMatchObject({
+      kind: 'failed',
+      tool: 'GHDL',
+      messages: [{ file: '/w/sem.vhd', line: 10, column: 8 }],
+    });
+    expect(spawner.requests).toHaveLength(1);
+  });
+});
+
+describe('mutation: the top decider', () => {
+  /** The oracle: a tie must reach the question, and the answer must reach Yosys. */
+  async function oracle(decider: TopDecider): Promise<boolean> {
+    const fs = new FakeFs();
+    const spawner = new FakeSpawner(fs, (request) => yosysOk(request, TIE_LOG));
+    const deps = { ...elaborationDeps(fs, spawner, { picks: ['alpha'] }), decideTop: decider };
+    const outcome = await elaborate(rtlDesign([V('/w/two_tops.v')]), NO_TOP_CHOICE, deps);
+    return (
+      outcome.kind === 'ok' &&
+      outcome.chosen.top === 'alpha' &&
+      deps.asked.length === 1 &&
+      spawner.scripts().some((s) => s.includes('-top alpha'))
+    );
+  }
+
+  it('passes for the real decider', async () => {
+    expect(await oracle(decideTop)).toBe(true);
+  });
+
+  it('fails for a decider that never reports a tie (Yosys arbitrary pick would be shown)', async () => {
+    expect(await oracle((roots) => ({ kind: 'auto', top: roots[0]?.module }))).toBe(false);
+  });
+});

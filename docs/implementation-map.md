@@ -21,7 +21,8 @@ crux-vscode/                     pnpm workspace, TypeScript strict, Apache 2.0
   packages/wavecrux/             extension — webview surface (CustomReadonlyEditorProvider)
   packages/lintcrux/             extension — Diagnostic/CodeAction surface
   packages/simcrux/              extension — TestController/Task surface
-  packages/netcrux/              extension — cross-probe send surface
+  packages/netcrux/              extension — cross-probe send surface, schematic preview
+                                 (a netlist, or RTL elaborated with the user's Yosys)
   packages/pack/                 ferrite-engineering.edacrux extension pack
   tool/                          build + release scripts
 ```
@@ -665,7 +666,14 @@ untrusted**: Run Regression, the Test Explorer run profile and the `simcrux`
 task provider all go through `simcrux/src/trust.ts`, which says the folder must
 be trusted and offers Workspace Trust. The test tree still renders from saved
 results, and a hint is shown once at activation when an untrusted folder holds a
-SimCrux project. The other three read files and render.
+SimCrux project. NetCrux runs Yosys and GHDL for **Open Schematic Preview** on
+Verilog, SystemVerilog, VHDL, a `.f` filelist or a `.crux-project` manifest
+(`netcrux/src/elaborate/`); that one path refuses while untrusted, the menu
+entries carry `isWorkspaceTrusted`, and the Yosys it runs comes from
+`netcrux.yosysPath`, a `machine`-scoped setting a workspace cannot set at all
+(so it needs no `restrictedConfigurations` entry), or from the search path. Its
+netlist preview and cross-probing are unchanged. WaveCrux and LintCrux read
+files and render.
 
 **The pack declares `true`** because it has no `main` and contributes nothing;
 reporting it as disabled would read as though its members were, which is false

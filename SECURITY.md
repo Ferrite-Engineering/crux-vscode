@@ -63,7 +63,11 @@ what makes it reachable.
 
 ## Third-party engines
 
-The desktop applications invoke external EDA engines — Yosys, GHDL, Icarus
-Verilog, Verilator, Verible and others — as separate processes. These
-extensions do not. A flaw inside one of those engines belongs upstream with
-that project.
+The desktop applications invoke external EDA engines (Yosys, GHDL, Icarus
+Verilog, Verilator, Verible and others) as separate processes. Of these
+extensions, NetCrux runs the Yosys and GHDL installed on your machine for
+**Open Schematic Preview** on Verilog, SystemVerilog or VHDL: with an argument
+list and no shell, only in a trusted folder, and only on files inside the
+folders you have opened. The others run no engine. A flaw inside one of those
+engines belongs upstream with that project; a way to make the extension run
+something other than the engine you chose belongs here.

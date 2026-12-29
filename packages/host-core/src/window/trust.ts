@@ -25,7 +25,7 @@
  * | Product | `supported` | Why |
  * |---|---|---|
  * | `wavecrux` | `'limited'` | reads waveform bytes the user explicitly opens and `*.stems` from the workspace; renders in a strict-CSP webview. Nothing is executed. |
- * | `netcrux` | `'limited'` | reads stems, dials loopback to a peer it discovered through the shared manifest directory. Nothing is executed. |
+ * | `netcrux` | `'limited'` | reads stems, dials loopback to a peer it discovered through the shared manifest directory, draws a netlist with its bundled viewer. Its one executing path, Open Schematic Preview on RTL (Yosys and GHDL), refuses while untrusted (`netcrux/src/elaborate/rtl-preview.ts`); the Yosys it runs is named by the `machine`-scoped `netcrux.yosysPath`, which a workspace cannot set. |
  * | `lintcrux` | `'limited'` | reads a results file and writes a waiver file. Nothing is executed. |
  * | `simcrux` | `'limited'` | reads saved results into the Test Explorer, but its task provider builds a `ShellExecution` whose executable **and** whose config path are workspace-controlled (`edacrux.sim.executable`, `tasks.json`). That is code execution chosen by workspace content, which is the thing restricted mode exists to prevent, so every path that would start a process is refused while untrusted (`simcrux/src/trust.ts`), with a message saying to trust the folder. |
  *
@@ -126,6 +126,9 @@ export const CRUX_UNTRUSTED_WORKSPACE_SUPPORT: Readonly<
  *   unrestricted, does for a `source` element. It puts nothing into the
  *   user's source (unlike `rtlAnnotation.enabled`), redirects no read
  *   (unlike `lint.resultsPath`) and executes nothing.
+ *
+ * - `netcrux.yosysPath` — names what to run, and needs no entry: it is a
+ *   `machine` setting, so VSCode never reads a workspace value for it.
  *
  * SimCrux restricts all three of its settings. `edacrux.sim.executable`
  * names what to run. `edacrux.sim.projectFile` and `edacrux.sim.resultsPath`

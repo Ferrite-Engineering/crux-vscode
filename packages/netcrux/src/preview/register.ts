@@ -9,6 +9,9 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import * as hostCore from '@crux-vscode/host-core';
+import { isRtlPreviewTarget } from '../elaborate/design-kind';
+import { RtlPreviewController } from '../elaborate/rtl-preview';
+import { strings as rtlStrings } from '../elaborate/strings';
 import { locateNetCruxExecutable } from '../highlight/locate-desktop';
 import {
   classifyNetlist,
@@ -221,6 +224,8 @@ export function registerSchematicPreview(registration: PreviewRegistration): voi
   };
 
   const channel = { append: log };
+  const rtlPreview = new RtlPreviewController({ context, log, recordFeature });
+  context.subscriptions.push(rtlPreview);
   context.subscriptions.push(
     NetlistEditorProvider.register({
       extensionUri: context.extensionUri,
@@ -241,10 +246,14 @@ export function registerSchematicPreview(registration: PreviewRegistration): voi
   context.subscriptions.push(
     vscode.commands.registerCommand(OPEN_PREVIEW_COMMAND, async (argument?: unknown) => {
       const uri = targetUri(argument);
+      // Verilog, SystemVerilog, VHDL, a filelist or a manifest: elaborated
+      // with Yosys first (`elaborate/rtl-preview.ts`), then this same preview.
+      if (uri !== undefined && isRtlPreviewTarget(uri.path)) {
+        await rtlPreview.open(uri);
+        return;
+      }
       if (uri === undefined || !isJson(uri)) {
-        void vscode.window.showInformationMessage(
-          vscode.l10n.t('Select a Yosys JSON netlist (a .json file written by write_json) to preview.'),
-        );
+        void vscode.window.showInformationMessage(rtlStrings.notATarget());
         return;
       }
       const { disposition } = await classifyNetlist(uri, maxFileSizeMb());
