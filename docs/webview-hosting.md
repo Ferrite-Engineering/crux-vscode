@@ -98,6 +98,43 @@ diagnostic of any kind — the shim that would have reported the failure is the
 thing that never ran. The byte transfer therefore starts in a floating promise;
 see the comment on `void send()` in `src/editor/waveform-editor.ts`.
 
+### 2.3 Generate RTL Stems: the webview's file reads and its save
+
+The app's Generate RTL Stems dialog parses HDL sources and writes a `.stems`
+file, and a webview has no filesystem: reading the sources with `dart:io`
+failed with `Unsupported operation: _Namespace`. Under this extension both go
+through the host (`packages/wavecrux/src/webview/stems-host.ts`), over five
+product-defined CXP kinds on the panel's one router:
+
+| Kind | Direction | Payload |
+|---|---|---|
+| `crux.stems_open_dialog` | host to app | `{}`: open the dialog (the **EDACrux: Generate RTL Stems** command, `wavecrux.generateRtlStems`) |
+| `crux.stems_pick_sources` | app to host | `{request_id, mode}`, `mode` is `files` or `folder` |
+| `crux.stems_pick_sources_result` | host to app | `{request_id, outcome: picked \| cancelled \| refused, sources?: [{path, text}], reason?}` |
+| `crux.stems_save` | app to host | `{request_id, suggested_name, text}` |
+| `crux.stems_save_result` | host to app | `{request_id, outcome: saved \| cancelled \| refused, path?, reason?}` |
+
+**The webview never names a path.** A request with any field beyond those
+listed is refused before a dialog is shown, and `suggested_name` must be a
+bare file name (no separator, no `..`). The host reads only the URIs its own
+`showOpenDialog` returned (for a folder, the HDL files under it, found with
+`workspace.fs.readDirectory`, never following a link to a folder), and writes
+only to the URI its own `showSaveDialog` returned, which starts in the first
+workspace folder. Everything goes through `workspace.fs` and VS Code's
+dialogs, never `node:fs`, so it works the same on Remote WSL, SSH and
+containers, where the extension host runs beside the files.
+
+Bounds, each refused with a stated reason before the excess is read: 4096
+files and 32 MiB of source per pick, 16 MiB of stems per save (the size the
+stems index parses), 65 536 directory entries per folder walk, one host
+dialog per panel at a time. The app decodes the same caps on its side, and
+the kinds, caps and HDL extension list are pinned by a test on each side
+(`test/stems-host.test.ts` here, `host_bridge_stems_messages_test.dart` in
+WaveCrux). A saved file is handed to the annotation surface's
+`indexStemsFile`, so the stems index loads it at once rather than after the
+watcher's debounce; the app then says how many of the file's paths match the
+open waveform.
+
 ---
 
 ## 3. Resolving assets without breaking the document

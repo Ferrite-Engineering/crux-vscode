@@ -16,12 +16,13 @@ export function noEditorSelectionMessage(): string {
 
 /**
  * An identifier is selected, but the workspace has no netlist index at all.
- * Says what is missing and how to make it: WaveCrux Desktop writes the
- * `.stems` file from the HDL sources (Tools, Generate RTL Stems).
+ * Says what is missing and how to make it: WaveCrux writes the `.stems`
+ * file from the HDL sources, in a VS Code waveform tab (EDACrux: Generate
+ * RTL Stems) or on the desktop (Tools, Generate RTL Stems).
  */
 export function noStemsIndexMessage(): string {
   return vscode.l10n.t(
-    'NetCrux found no netlist index (a .stems file) in this workspace, so it cannot map this name to a design path. Create one in WaveCrux Desktop with Tools > Generate RTL Stems, save it inside this folder, then run this command again.',
+    'NetCrux found no netlist index (a .stems file) in this workspace, so it cannot map this name to a design path. Create one with EDACrux: Generate RTL Stems in a WaveCrux waveform tab, or in WaveCrux Desktop with Tools > Generate RTL Stems, save it inside this folder, then run this command again.',
   );
 }
 

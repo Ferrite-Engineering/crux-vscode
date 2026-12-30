@@ -14,6 +14,8 @@ import { createFollowDisabledNotice } from './webview/follow-notice';
 import { WAVECRUX_PRODUCT, waveCruxCapabilityCopy } from './status/copy';
 import { registerWaveCruxLinks } from './links/register';
 import { WaveformPanelRegistry, waveformPanelKey } from './links/waveform-panels';
+import { StemsDialogTargets, runGenerateRtlStems } from './webview/stems-host';
+import { vscodeStemsHostFs } from './webview/stems-host-vscode';
 
 /**
  * WaveCrux — webview surface for VCD/FST waveforms.
@@ -26,6 +28,14 @@ import { WaveformPanelRegistry, waveformPanelKey } from './links/waveform-panels
  * annotation surface (`annotate/surface.ts`).
  */
 export const OPEN_PANEL_COMMAND = 'wavecrux.openPanel';
+
+/**
+ * `EDACrux: Generate RTL Stems`: opens the app's Generate RTL Stems dialog in
+ * the current waveform tab, whose file reads and save then go through this
+ * host (`webview/stems-host.ts`). The saved file lands where the user picks,
+ * the first workspace folder by default, and the stems index loads it.
+ */
+export const GENERATE_RTL_STEMS_COMMAND = 'wavecrux.generateRtlStems';
 
 /**
  * Environment hook used only by scripted verification runs: when set to
@@ -255,6 +265,9 @@ export function activate(context: vscode.ExtensionContext): hostCore.window.Crux
   // The waveform tabs a link can land in, by file. See `links/waveform-panels.ts`.
   const linkPanels = new WaveformPanelRegistry();
 
+  // The waveform tabs `EDACrux: Generate RTL Stems` can open the dialog in.
+  const stemsTargets = new StemsDialogTargets();
+
   context.subscriptions.push(
     WaveformEditorProvider.register({
       extensionUri: context.extensionUri,
@@ -285,6 +298,11 @@ export function activate(context: vscode.ExtensionContext): hostCore.window.Crux
       refreshAnnotations: () => {
         annotation.refreshAnnotations();
       },
+      stemsHostFs: vscodeStemsHostFs,
+      onStemsSaved: (uri) => {
+        void annotation.indexStemsFile(uri.fsPath);
+      },
+      adoptStemsTarget: (target) => stemsTargets.adopt(target),
     }),
   );
 
@@ -309,6 +327,16 @@ export function activate(context: vscode.ExtensionContext): hostCore.window.Crux
         sink,
         recordTelemetryFromWebview: (raw) => client.recordFromWebview(raw),
       });
+    }),
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand(GENERATE_RTL_STEMS_COMMAND, () => {
+      runGenerateRtlStems(
+        stemsTargets,
+        (message) => void vscode.window.showInformationMessage(message),
+        vscode.l10n.t('Open a waveform in WaveCrux first, then run this command again.'),
+      );
     }),
   );
 

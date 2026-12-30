@@ -55,6 +55,14 @@ export interface RtlAnnotationSurface extends vscode.Disposable {
    * contributes to the window for the `edacrux.*` send commands.
    */
   readonly resolver: names.NameResolver;
+  /**
+   * Index the stems file at [fsPath] now, without waiting for the watcher's
+   * debounce. For a file this extension just wrote (the app's Generate RTL
+   * Stems dialog): the write has settled, so the annotation the user turned
+   * the stems on for appears straight away. The watcher still sees the file
+   * and keeps it current; indexing it twice costs one parse.
+   */
+  indexStemsFile(fsPath: string): Promise<void>;
 }
 
 /** What the surface needs from the extension. */
@@ -118,6 +126,11 @@ export function registerRtlAnnotationSurface(
 
   return {
     resolver,
+    indexStemsFile: async (fsPath) => {
+      await stems.apply({ type: 'created', fsPath });
+      options.log?.(`   stems: indexed ${fsPath}, ${stems.index.size} entries in all`);
+      registration.refreshAll();
+    },
     adoptValueSource: (source) => {
       sources.push(source);
       registration.refreshAll();

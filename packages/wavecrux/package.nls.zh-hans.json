@@ -11,6 +11,7 @@
   "crux.configuration.crossProbe.openSourceFocusesEditor.description": "当已连接的 Crux 应用请求打开源代码位置时,将光标移入编辑器。窗口本身不会被激活。",
   "crux.command.wavecrux.openPanel.title": "打开波形面板",
   "crux.command.wavecrux.openLink.title": "打开 WaveCrux 链接...",
+  "crux.command.wavecrux.generateRtlStems.title": "生成 RTL Stems...",
   "crux.editor.wavecrux.waveform.displayName": "WaveCrux 波形查看器",
   "crux.command.openCapabilitiesPanel.title": "打开功能面板",
   "crux.command.toggleRtlAnnotation.title": "切换 RTL 值批注",

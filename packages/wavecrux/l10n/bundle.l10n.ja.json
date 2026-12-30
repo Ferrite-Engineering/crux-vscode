@@ -90,5 +90,11 @@
   "WaveCrux could not read {0}. The tab shows why.": "WaveCrux は {0} を読み込めませんでした。理由はタブに表示されています。",
   "Opened {0}, but the waveform panel did not select {1}.": "{0} を開きましたが、波形パネルは {1} を選択しませんでした。",
   "The {0} MCP server configuration is on the clipboard. Paste it into this editor's MCP settings.": "{0} の MCP サーバー設定をクリップボードにコピーしました。このエディターの MCP 設定に貼り付けてください。",
-  "The {0} MCP server configuration is on the clipboard, but no {0} command-line program was found. Set {1} to its path, then copy again.": "{0} の MCP サーバー設定をクリップボードにコピーしましたが、{0} のコマンドラインプログラムが見つかりませんでした。{1} にそのパスを設定してから、もう一度コピーしてください。"
+  "The {0} MCP server configuration is on the clipboard, but no {0} command-line program was found. Set {1} to its path, then copy again.": "{0} の MCP サーバー設定をクリップボードにコピーしましたが、{0} のコマンドラインプログラムが見つかりませんでした。{1} にそのパスを設定してから、もう一度コピーしてください。",
+  "Open a waveform in WaveCrux first, then run this command again.": "先に WaveCrux で波形を開いてから、このコマンドをもう一度実行してください。",
+  "Pick HDL Source Files": "HDL ソースファイルを選択",
+  "Pick HDL Source Folder": "HDL ソースフォルダーを選択",
+  "HDL sources": "HDL ソース",
+  "Save Stems File As": "Stems ファイルを名前を付けて保存",
+  "Stems files": "Stems ファイル"
 }

@@ -68,6 +68,11 @@
         "category": "%crux.command.category%"
       },
       {
+        "command": "wavecrux.generateRtlStems",
+        "title": "%crux.command.wavecrux.generateRtlStems.title%",
+        "category": "%crux.command.category%"
+      },
+      {
         "command": "wavecrux.copyMcpConfig",
         "title": "%crux.command.wavecrux.copyMcpConfig.title%",
         "category": "%crux.command.category%"

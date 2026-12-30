@@ -63,7 +63,7 @@
   "That app is no longer running.": "そのアプリはすでに実行されていません。",
   "Cross-probing is unavailable in this window.": "このウィンドウではクロスプローブを利用できません。",
   "{0} Desktop is running but refused the connection from this window. Restart {0} Desktop and try again.": "{0} Desktop は実行中ですが、このウィンドウからの接続を拒否しました。{0} Desktop を再起動してからもう一度お試しください。",
-  "NetCrux found no netlist index (a .stems file) in this workspace, so it cannot map this name to a design path. Create one in WaveCrux Desktop with Tools > Generate RTL Stems, save it inside this folder, then run this command again.": "NetCrux はこのワークスペースでネットリスト インデックス（.stems ファイル）を見つけられなかったため、この名前を設計パスに対応付けられません。WaveCrux Desktop の Tools > Generate RTL Stems で作成し、このフォルダー内に保存してから、もう一度このコマンドを実行してください。",
+  "NetCrux found no netlist index (a .stems file) in this workspace, so it cannot map this name to a design path. Create one with EDACrux: Generate RTL Stems in a WaveCrux waveform tab, or in WaveCrux Desktop with Tools > Generate RTL Stems, save it inside this folder, then run this command again.": "NetCrux はこのワークスペースでネットリスト インデックス（.stems ファイル）を見つけられなかったため、この名前を設計パスに対応付けられません。WaveCrux の波形タブで EDACrux: Generate RTL Stems を実行するか、WaveCrux Desktop の Tools > Generate RTL Stems で作成し、このフォルダー内に保存してから、もう一度このコマンドを実行してください。",
   "\"{0}\" is not in the netlist index (.stems) found in this workspace. Check that the index was generated from the design that contains it.": "このワークスペースで見つかったネットリスト インデックス（.stems）に「{0}」はありません。それを含む設計からインデックスが生成されたことを確認してください。",
   "The NetCrux viewer is missing": "NetCrux ビューアーが見つかりません",
   "This build of the extension has no schematic viewer in it. Reinstall NetCrux from the Marketplace or Open VSX.": "この拡張機能のビルドには回路図ビューアーが含まれていません。Marketplace または Open VSX から NetCrux を再インストールしてください。",

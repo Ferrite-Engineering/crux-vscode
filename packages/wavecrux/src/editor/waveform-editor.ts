@@ -48,6 +48,7 @@ import { WebviewValueSource } from '../webview/value-query';
 import { WebviewHighlightTarget } from '../webview/highlight-bridge';
 import { designPathOf, parseWebviewSelection } from '../webview/selection-navigation';
 import { WebviewCrossProbeBridge } from '../webview/cross-probe';
+import { StemsHostBridge, stemsOpenDialogFrame, type StemsDialogTarget, type StemsHostFs } from '../webview/stems-host';
 import { WaveformLoadWatch, type WaveformLinkPanel } from '../links/waveform-panels';
 
 /** How long to wait for the app's first frame before posting anyway. */
@@ -133,6 +134,21 @@ export interface WaveformEditorDependencies {
    * which case the panel behaves exactly as it did before this existed.
    */
   readonly crossProbe?: () => hostWindow.CruxWindowCrossProbe | undefined;
+  /**
+   * The host's dialogs and `workspace.fs`, for the app's Generate RTL Stems
+   * dialog (`webview/stems-host.ts`). Optional so the provider stays testable
+   * without one; without it the dialog's requests are not claimed and the
+   * app's dialog is never opened from here.
+   */
+  readonly stemsHostFs?: StemsHostFs<vscode.Uri>;
+  /** Told each stems file the dialog saved, so the stems index loads it now. */
+  readonly onStemsSaved?: (uri: vscode.Uri) => void;
+  /**
+   * Adopt this tab as one the `EDACrux: Generate RTL Stems` command can open
+   * the dialog in, and hand back a teardown. Same adoption-stack shape as
+   * [adoptHighlightTarget].
+   */
+  readonly adoptStemsTarget?: (target: StemsDialogTarget) => () => void;
 }
 
 /**
@@ -287,6 +303,25 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       crossProbe: this.deps.crossProbe?.(),
     });
 
+    // The app's Generate RTL Stems dialog asks this for its file reads and
+    // its save. Constructed before the listener that routes into it.
+    const stemsFs = this.deps.stemsHostFs;
+    const stemsHost =
+      stemsFs === undefined
+        ? undefined
+        : new StemsHostBridge<vscode.Uri>({
+            post: (frame) => panel.webview.postMessage(frame),
+            fs: stemsFs,
+            ...(this.deps.onStemsSaved !== undefined ? { onSaved: this.deps.onStemsSaved } : {}),
+          });
+    // Adopted for the command once the app is listening (after the bytes are
+    // posted), released whenever it stops listening.
+    let releaseStemsTarget: (() => void) | undefined;
+    const releaseStems = (): void => {
+      releaseStemsTarget?.();
+      releaseStemsTarget = undefined;
+    };
+
     let firstFrame = deferred();
     // The ONE `onDidReceiveMessage` listener for this panel. A webview
     // delivers to every registered listener, so a second one would relay
@@ -307,6 +342,7 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
           values.accept(envelope) ||
           highlights.accept(envelope) ||
           crossProbeBridge.accept(envelope) ||
+          stemsHost?.accept(envelope) === true ||
           // Read at message time, not at resolve time: a tab the user drags
           // into another group keeps working, because `panel.viewColumn`
           // tracks the move.
@@ -333,6 +369,8 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       // stops costing a snapshot push on every peer change for the rest of
       // the session.
       crossProbeBridge.close();
+      stemsHost?.close();
+      releaseStems();
       this.deps.sink.append(`   ${document.displayName}: panel disposed`);
       // Unblocks a transfer that is waiting on a first frame that will now
       // never arrive, so `send` returns instead of holding the descriptor for
@@ -395,6 +433,17 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       // the panel is a dock tab the user may open at any point, so the state
       // has to be there waiting rather than fetched when the tab is shown.
       crossProbeBridge.open();
+      // …and offered to the Generate RTL Stems command. Released first, so a
+      // reload after a context release does not adopt the panel twice.
+      releaseStems();
+      if (stemsHost !== undefined) {
+        releaseStemsTarget = this.deps.adoptStemsTarget?.({
+          isActive: () => panel.active,
+          openDialog: () => {
+            void panel.webview.postMessage(stemsOpenDialogFrame());
+          },
+        });
+      }
       this.deps.refreshAnnotations?.();
     };
 
@@ -424,6 +473,8 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
           // waveform is open" instead of a five-second wait on a document
           // that no longer has a message listener.
           highlights.close();
+          // Nothing is listening for a dialog request until the rebuild.
+          releaseStems();
           // The rebuilt webview is sent the bytes again and answers again.
           load.reset();
           this.deps.sink.append(`   ${document.displayName}: context released (hidden)`);

@@ -55,6 +55,14 @@ claiming to draw a nicer square wave. The claim is everything above.
   already open at the line you are reading. Only stems-exact name matches are
   annotated and an ambiguous name is shown as *ambiguous* rather than guessed.
   Off until you opt in (`edacrux.rtlAnnotation.enabled`).
+- **Generate RTL Stems, in the editor.** Annotation reads a `.stems` file.
+  **EDACrux: Generate RTL Stems** opens WaveCrux's generator in the waveform
+  tab: pick HDL files or a folder in VS Code's own dialog, and save the result
+  where you choose (the workspace folder by default). It works on Remote WSL,
+  SSH and containers, because VS Code reads and writes the files. WaveCrux
+  then says how many of the stems paths match the open waveform and names one
+  that does not, so a scope your simulator added (Icarus's `$ivl_for_loop0`,
+  or a testbench prefix) shows up at once instead of as missing annotations.
 
 ## Connected to tools that are not in your editor
 
@@ -77,8 +85,9 @@ pack to get all four at once.
 2. It opens in a WaveCrux tab. Add signals from the hierarchy and navigate.
    (If your editor opens a `.vcd` as plain text instead, see
    [Default editor for `.vcd`](#default-editor-for-vcd).)
-3. Optional: run **EDACrux: Toggle RTL Value Annotation** with a Verilog or
-   VHDL file open to see cursor values inline in your source.
+3. Optional: run **EDACrux: Generate RTL Stems** with a waveform tab open to
+   index your sources, then **EDACrux: Toggle RTL Value Annotation** with a
+   Verilog or VHDL file open to see cursor values inline in your source.
 
 ## Default editor for `.vcd`
 
@@ -164,6 +173,7 @@ contrast (for a projector or a screen recording, say) in
 |---|---|
 | Open Waveform Panel | `wavecrux.openPanel` |
 | Open WaveCrux Link... | `wavecrux.openLink` |
+| Generate RTL Stems... | `wavecrux.generateRtlStems` |
 | Toggle RTL Value Annotation | `edacrux.toggleRtlAnnotation` |
 | Send Selection to Crux App | `edacrux.sendSelectionToPeer` |
 | Highlight Selection in Crux App | `edacrux.highlightSelectionInPeer` |
@@ -182,7 +192,8 @@ Send and Highlight take the identifier under your cursor to a running Crux app: 
   the same change.
 - **Restricted workspaces.** It runs with limited support in a folder you
   have not trusted. Waveforms open, decode and cross-probe normally: the
-  extension only reads the files you open and never runs a program. One
+  extension only reads the files you open or pick, writes only a stems file
+  you save, and never runs a program. One
   setting is held back: a workspace value for `edacrux.rtlAnnotation.enabled`
   is ignored, because an untrusted folder should not put text into your
   source. Switch it on in your own user settings, or trust the folder.
