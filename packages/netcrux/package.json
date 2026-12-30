@@ -83,6 +83,11 @@
         "category": "%crux.command.category%"
       },
       {
+        "command": "netcrux.showInSchematic",
+        "title": "%crux.command.netcrux.showInSchematic.title%",
+        "category": "%crux.command.category%"
+      },
+      {
         "command": "netcrux.openLink",
         "title": "%crux.command.netcrux.openLink.title%",
         "category": "%crux.command.category%"
@@ -139,6 +144,11 @@
       "editor/context": [
         {
           "command": "netcrux.whatDrivesThis",
+          "when": "editorTextFocus && (resourceLangId == verilog || resourceLangId == systemverilog || resourceLangId == vhdl)",
+          "group": "netcrux@1"
+        },
+        {
+          "command": "netcrux.showInSchematic",
           "when": "editorTextFocus && (resourceLangId == verilog || resourceLangId == systemverilog || resourceLangId == vhdl)",
           "group": "netcrux@1"
         },

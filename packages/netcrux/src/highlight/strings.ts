@@ -105,6 +105,36 @@ export function netCruxNotInstalledBoundaryMessage(path: string): string {
   );
 }
 
+/** Show in Schematic: the active editor is not a file on disk (untitled, or a virtual document). */
+export function saveFileFirstMessage(): string {
+  return vscode.l10n.t(
+    'Save this file to disk first, then run Show in Schematic (NetCrux) again.',
+  );
+}
+
+/** Show in Schematic, no peer, NetCrux installed: [path] is `<file>:<lines>`. */
+export function netCruxInstalledOfferLaunchForSourceMessage(path: string): string {
+  return vscode.l10n.t(
+    'NetCrux Desktop is installed but not running. Launch it, open the design that contains {0}, then run Show in Schematic (NetCrux) again.',
+    path,
+  );
+}
+
+/** Shown after the user asks to launch NetCrux from Show in Schematic. */
+export function launchingNetCruxForSourceMessage(): string {
+  return vscode.l10n.t(
+    'Launching NetCrux. Open your design there, then run Show in Schematic (NetCrux) again.',
+  );
+}
+
+/** Show in Schematic, no peer, NetCrux not installed: [path] is `<file>:<lines>`. */
+export function netCruxNotInstalledBoundaryForSourceMessage(path: string): string {
+  return vscode.l10n.t(
+    'NetCrux Desktop draws the schematic. Install it and open the design that contains {0}, and Show in Schematic (NetCrux) selects what those lines became.',
+    path,
+  );
+}
+
 /** Label on the boundary message's one button. */
 export function getNetCruxLabel(): string {
   return vscode.l10n.t('Get NetCrux');

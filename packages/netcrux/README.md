@@ -113,7 +113,13 @@ The preview reads the whole netlist into the editor's memory, so it stops at
 NetCrux** instead. Raise the limit, up to 256 MB, with
 `netcrux.preview.maxFileSizeMB`.
 
-## What the cursor question does
+## What the cursor questions do
+
+Two commands on the editor context menu for Verilog, SystemVerilog and VHDL ask
+a running NetCrux desktop about the code under the cursor: **What Drives This?
+(NetCrux)** about a name, and **Show in Schematic (NetCrux)** about lines.
+
+### What Drives This?
 
 **What Drives This? (NetCrux)**, on the editor context menu for Verilog,
 SystemVerilog and VHDL.
@@ -132,9 +138,37 @@ declines all say what happened. If no
 NetCrux is running but it is installed, the extension **offers to launch it**.
 If it is not installed, you get one honest sentence and one link.
 
+### Show in Schematic: what did these lines become?
+
+**Show in Schematic (NetCrux)**, next to What Drives This? on the same menu, asks
+the question the other way round: what did this line of RTL become?
+
+1. Takes your selection's lines, or the line the caret is on. A selection that
+   ends at the very start of a line, which is what selecting whole lines leaves
+   behind, does not count that last line.
+2. Finds a running NetCrux desktop peer over CXP and sends it
+   `request_highlight` for a `source` element whose path is the absolute file
+   and the lines, in the form the CXP specification defines:
+   `<file>:<line>` for one line and `<file>:<first>-<last>` for several, lines
+   starting at 1 and including both ends, with `/` separators on every platform
+   (`C:/work/rtl/alu.sv:12-20` on Windows).
+3. NetCrux selects and frames the cells whose synthesis source locations fall in
+   those lines.
+
+It needs no stems index, because the question is about lines, not a name. The
+file must be one of the sources of the design open in NetCrux, and inside a
+folder NetCrux has open.
+
+The answers are the same as for What Drives This?: no NetCrux running (launch
+it, or get it), a peer that cannot be reached, a peer that does not acknowledge
+in time, a peer that refuses the connection, and a peer that declines. A decline
+carries NetCrux's own reason, for example that no cell of the open design comes
+from those lines. A file that is not saved to disk has no path to send, so the
+command asks you to save it first.
+
 ### The netlist index
 
-The command needs a `*.stems` file in the workspace folder. Without one it says
+What Drives This? needs a `*.stems` file in the workspace folder. Without one it says
 so, and says how to make one: in WaveCrux Desktop, **Tools > Generate RTL
 Stems**, then save the file inside the folder you have open. Run the command
 again and it is picked up.
@@ -202,6 +236,7 @@ confirm it.
 | Open Schematic Preview | `netcrux.openSchematicPreview` |
 | Open in NetCrux | `netcrux.openInNetCrux` |
 | What Drives This? (NetCrux) | `netcrux.whatDrivesThis` |
+| Show in Schematic (NetCrux) | `netcrux.showInSchematic` |
 | Open NetCrux Link... | `netcrux.openLink` |
 | Send Selection to Crux App | `edacrux.sendSelectionToPeer` |
 | Highlight Selection in Crux App | `edacrux.highlightSelectionInPeer` |

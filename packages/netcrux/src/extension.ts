@@ -14,6 +14,12 @@ import {
 import { discoverNetCruxPeer } from './highlight/discover-peer';
 import { locateNetCruxExecutable } from './highlight/locate-desktop';
 import { sendHighlightToNetCrux } from './highlight/send-request';
+import {
+  selectionLineRange,
+  showInSchematic,
+  type ShowInSchematicOutcome,
+  type SourceRange,
+} from './highlight/show-in-schematic';
 import { whatDrivesThis, type WhatDrivesThisOutcome } from './highlight/what-drives-this';
 import { NETCRUX_PRODUCT, netCruxCapabilityCopy } from './status/copy';
 import { registerSchematicPreview } from './preview/register';
@@ -37,9 +43,13 @@ import { NetlistPanelRegistry, netlistPanelKey } from './links/netlist-panels';
 /** The context-menu / palette command. */
 export const WHAT_DRIVES_THIS_COMMAND = 'netcrux.whatDrivesThis';
 
+/** The context-menu / palette command that shows a selection's lines in the schematic. */
+export const SHOW_IN_SCHEMATIC_COMMAND = 'netcrux.showInSchematic';
+
 /** `feature.used` tokens. Lowercase/underscore, per the telemetry property vocabulary. */
 const FEATURES = {
   whatDrivesThis: 'netcrux_what_drives_this',
+  showInSchematic: 'netcrux_show_in_schematic',
 } as const;
 
 /** The product's telemetry client — one per extension, the only sender in the pack. */
@@ -163,6 +173,12 @@ export function activate(context: vscode.ExtensionContext): hostCore.window.Crux
         await scanStems(stems, log);
         return !stems.index.isEmpty;
       });
+    }),
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerTextEditorCommand(SHOW_IN_SCHEMATIC_COMMAND, (textEditor) => {
+      void runShowInSchematic(textEditor, context, client, log);
     }),
   );
 
@@ -291,6 +307,76 @@ async function runWhatDrivesThis(
     log,
   });
   recordOutcome(outcome, client);
+}
+
+/** The editor's file and selected lines, when the document is a file on disk. */
+function editorSourceRange(textEditor: vscode.TextEditor): SourceRange | undefined {
+  const { document, selection } = textEditor;
+  if (document.uri.scheme !== 'file') return undefined;
+  const lines = selectionLineRange({
+    startLine: selection.start.line,
+    endLine: selection.end.line,
+    endCharacter: selection.end.character,
+    isEmpty: selection.isEmpty,
+  });
+  return { fsPath: document.uri.fsPath, ...lines };
+}
+
+/** Run Show in Schematic against the real environment. */
+async function runShowInSchematic(
+  textEditor: vscode.TextEditor,
+  context: vscode.ExtensionContext,
+  client: hostCore.telemetry.TelemetryClient,
+  log: (line: string) => void,
+): Promise<void> {
+  const outcome = await showInSchematic({
+    currentRange: () => editorSourceRange(textEditor),
+    discoverPeer,
+    sendHighlight: (manifest, element) =>
+      sendHighlightToNetCrux(
+        manifest,
+        { kind: hostCore.cxp.CxpMessageKind.requestHighlight, element, metadata: {} },
+        {
+          selfIdentity: hostCore.cxp.createVscodePeerIdentity({
+            workspaceFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+            productVersion: extensionVersion(context) ?? '0.0.0',
+          }),
+          rediscover: discoverPeer,
+        },
+      ),
+    locateInstalled: () =>
+      locateNetCruxExecutable({
+        exists: existsSync,
+        platform: process.platform,
+        env: process.env,
+        pathDelimiter: path.delimiter,
+        join: (...segments) => path.join(...segments),
+      }),
+    launch: async (executablePath) => {
+      await vscode.env.openExternal(vscode.Uri.file(executablePath));
+    },
+    openInstallUrl: async () => {
+      await vscode.env.openExternal(vscode.Uri.parse(hostCore.status.cruxProductInstallUrl('netcrux')));
+    },
+    showInformation: (message) => {
+      void vscode.window.showInformationMessage(message);
+    },
+    showMessage: async (message, ...actions) => vscode.window.showInformationMessage(message, ...actions),
+    log,
+  });
+  recordShowInSchematicOutcome(outcome, client);
+}
+
+/** `feature.used` for an invocation that reached a peer or a launch offer, never for a missing file. */
+function recordShowInSchematicOutcome(
+  outcome: ShowInSchematicOutcome,
+  client: hostCore.telemetry.TelemetryClient,
+): void {
+  if (outcome.kind === 'no-file') return;
+  client.record({
+    name: hostCore.telemetry.TELEMETRY_EVENTS.featureUsed,
+    properties: { feature: FEATURES.showInSchematic },
+  });
 }
 
 /** This extension's own version, for the CXP identity we hand off with. */

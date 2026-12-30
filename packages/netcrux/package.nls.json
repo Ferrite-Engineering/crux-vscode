@@ -13,6 +13,7 @@
   "crux.command.toggleRtlAnnotation.title": "Toggle RTL Value Annotation",
   "crux.configuration.rtlAnnotation.enabled.description": "Render signal values from the connected waveform as inline decorations in your Verilog/VHDL source, following the waveform cursor. Off by default; only stems-exact matches are annotated, and an ambiguous name is shown as ambiguous rather than guessed.",
   "crux.command.netcrux.whatDrivesThis.title": "What Drives This? (NetCrux)",
+  "crux.command.netcrux.showInSchematic.title": "Show in Schematic (NetCrux)",
   "crux.command.netcrux.openLink.title": "Open NetCrux Link...",
   "crux.untrustedWorkspaces.description": "Cross-probing works in a restricted workspace: this extension reads the source and stems files you open and sends selections to a NetCrux app already running on this machine. The schematic preview draws a netlist you open with a viewer bundled in the extension, and 'Go to Source' only shows files inside folders you have opened. 'Open Schematic Preview' on Verilog, SystemVerilog, VHDL, a filelist or a manifest runs Yosys, so it waits until you trust the folder.",
   "crux.configuration.crossProbe.followWaveformSelection.description": "Reveal a signal's RTL declaration in the editor when you select it in a WaveCrux waveform panel in this window. Off by default: most clicks in a waveform are reading, not a request to navigate. Resolved through the stems index, so it lands only on declarations a tool wrote down; keyboard focus stays in the waveform.",
