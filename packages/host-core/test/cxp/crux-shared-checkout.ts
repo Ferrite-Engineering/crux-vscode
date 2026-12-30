@@ -11,11 +11,15 @@
  */
 import path from 'node:path';
 
+/** The crux-shared checkout: `CRUX_SHARED_DIR`, else the sibling of [repoRoot]. */
+export function cruxSharedCheckout(repoRoot: string): string {
+  const configured = process.env['CRUX_SHARED_DIR']?.trim() ?? '';
+  return configured === '' ? path.join(repoRoot, '..', 'crux-shared') : configured;
+}
+
 /** The package config that lets a harness import crux_cxp with no `pub get` of its own. */
 export function cruxSharedPackageConfig(repoRoot: string): string {
-  const configured = process.env['CRUX_SHARED_DIR']?.trim() ?? '';
-  const checkout = configured === '' ? path.join(repoRoot, '..', 'crux-shared') : configured;
-  return path.join(checkout, '.dart_tool', 'package_config.json');
+  return path.join(cruxSharedCheckout(repoRoot), '.dart_tool', 'package_config.json');
 }
 
 /** True where these cases must run: a skip is then a failure. */

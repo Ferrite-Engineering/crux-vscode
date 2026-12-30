@@ -63,4 +63,14 @@ test('the CXP interop job runs the crux_cxp cross-runs and may not skip them', (
   assert.match(interop.body, /CRUX_SHARED_DIR: /);
   assert.match(interop.body, /test\/cxp\/dart-interop\.test\.ts/);
   assert.match(interop.body, /test\/cxp\/design-id-conformance\.test\.ts/);
+  assert.match(
+    interop.body,
+    /pnpm --filter wavecrux exec vitest run test\/links\/time-corpus\.test\.ts/,
+    'the WaveCrux link time grammar runs against the shared corpus',
+  );
+  assert.equal(
+    interop.body.match(/CRUX_CXP_INTEROP: require/g)?.length,
+    interop.body.match(/exec vitest run/g)?.length,
+    'every vitest run in the interop job may not skip',
+  );
 });

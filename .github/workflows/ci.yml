@@ -85,9 +85,12 @@ jobs:
       # job below runs instead; 1 needs a live desktop peer). The floor sits
       # 0.5% under the count. A change that adds tests raises it once this job
       # has measured the new count; only a change that deletes tests on
-      # purpose lowers it.
+      # purpose lowers it. The ceiling is 26: the WaveCrux link's time-grammar
+      # corpus (packages/wavecrux/test/links/time-corpus.test.ts) needs the
+      # crux-shared checkout this job lacks and skips as one test; the CXP
+      # interop job runs it.
       MIN_TESTS: "1872"
-      MAX_SKIPPED: "25"
+      MAX_SKIPPED: "26"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -120,7 +123,7 @@ jobs:
   cxp-interop:
     name: CXP interop (host-core against crux_cxp)
     runs-on: ubuntu-latest
-    # Flutter download (cached), one workspace `pub get`, two test files.
+    # Flutter download (cached), one workspace `pub get`, three test files.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -172,6 +175,13 @@ jobs:
           CRUX_SHARED_DIR: ${{ github.workspace }}/.ci/crux-shared
           CRUX_CXP_INTEROP: require
         run: pnpm --filter @crux-vscode/host-core exec vitest run test/cxp/dart-interop.test.ts test/cxp/design-id-conformance.test.ts
+      # The link's `t` is CXP's `time` (§9.3.3); crux-shared holds the one
+      # corpus every implementation of that grammar reads.
+      - name: The WaveCrux link's time grammar against the shared corpus
+        env:
+          CRUX_SHARED_DIR: ${{ github.workspace }}/.ci/crux-shared
+          CRUX_CXP_INTEROP: require
+        run: pnpm --filter wavecrux exec vitest run test/links/time-corpus.test.ts
 
   package:
     name: Package (.vsix)

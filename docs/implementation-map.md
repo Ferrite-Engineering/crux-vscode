@@ -1086,6 +1086,17 @@ list in `test/fixtures/cxp-containment/corpus.json` runs through both in
 `test/cxp/dart-interop.test.ts` (dev machines and CI's CXP interop job; the
 Test job skips it with the rest of that suite).
 
+**The time grammar is held to one corpus.** WaveCrux's `t` is CXP's `time`
+(§9.3.3), implemented three times: crux_cxp's `CxpTime`, the desktop link
+parser, and `parseWaveCruxLinkTime` here. crux-shared's
+`packages/edacrux_cxp/test/fixtures/cxp-time/corpus.json` (accepted values
+with their value and unit, refusals with a reason class, groups that name one
+instant, every expected value derived from the specification) is read by all
+three; here by `wavecrux/test/links/time-corpus.test.ts`, which finds the
+checkout as the cross-runs do (`CRUX_SHARED_DIR` or the sibling). Dev machines
+and CI's CXP interop job run it; the Test job, with no checkout, skips it as
+one test. A case the port fails is fixed in the port, never in the corpus.
+
 **Placing what the link names.**
 
 - WaveCrux: `vscode.openWith` (focuses the tab when it is open), then the tab's
