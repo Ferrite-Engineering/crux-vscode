@@ -51,6 +51,7 @@
   "Launch NetCrux": "NetCrux 실행",
   "Launching NetCrux. Open your design there, then run this command again to highlight the net.": "NetCrux를 실행하는 중입니다. 거기서 디자인을 연 다음 이 명령을 다시 실행하면 넷이 강조 표시됩니다.",
   "NetCrux Desktop draws the schematic and traces the cone of influence. Install it and open the design that contains {0}, and this command highlights it on the canvas.": "NetCrux Desktop는 회로도를 그리고 영향 범위(cone of influence)를 추적합니다. 설치한 후 {0}이(가) 포함된 디자인을 열면 이 명령으로 캔버스에 강조 표시됩니다.",
+  "NetCrux showed {0}: {1}": "NetCrux가 {0}을(를) 표시했습니다: {1}",
   "Get NetCrux": "NetCrux 받기",
   "Save this file to disk first, then run Show in Schematic (NetCrux) again.": "먼저 이 파일을 디스크에 저장한 다음 '회로도에서 보기 (NetCrux)'를 다시 실행하세요.",
   "NetCrux Desktop is installed but not running. Launch it, open the design that contains {0}, then run Show in Schematic (NetCrux) again.": "NetCrux Desktop가 설치되어 있지만 실행 중이 아닙니다. 실행한 후 {0}이(가) 포함된 디자인을 열고 '회로도에서 보기 (NetCrux)'를 다시 실행하세요.",

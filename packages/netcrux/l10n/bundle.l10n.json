@@ -51,6 +51,7 @@
   "Launch NetCrux": "Launch NetCrux",
   "Launching NetCrux. Open your design there, then run this command again to highlight the net.": "Launching NetCrux. Open your design there, then run this command again to highlight the net.",
   "NetCrux Desktop draws the schematic and traces the cone of influence. Install it and open the design that contains {0}, and this command highlights it on the canvas.": "NetCrux Desktop draws the schematic and traces the cone of influence. Install it and open the design that contains {0}, and this command highlights it on the canvas.",
+  "NetCrux showed {0}: {1}": "NetCrux showed {0}: {1}",
   "Get NetCrux": "Get NetCrux",
   "Save this file to disk first, then run Show in Schematic (NetCrux) again.": "Save this file to disk first, then run Show in Schematic (NetCrux) again.",
   "NetCrux Desktop is installed but not running. Launch it, open the design that contains {0}, then run Show in Schematic (NetCrux) again.": "NetCrux Desktop is installed but not running. Launch it, open the design that contains {0}, then run Show in Schematic (NetCrux) again.",

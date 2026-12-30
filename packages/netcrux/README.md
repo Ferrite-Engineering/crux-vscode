@@ -151,7 +151,8 @@ the question the other way round: what did this line of RTL become?
    and the lines, in the form the CXP specification defines:
    `<file>:<line>` for one line and `<file>:<first>-<last>` for several, lines
    starting at 1 and including both ends, with `/` separators on every platform
-   (`C:/work/rtl/alu.sv:12-20` on Windows).
+   (`c:/work/rtl/alu.sv:12-20` on Windows, where the drive letter is sent as
+   VS Code reports it, which is lowercase).
 3. NetCrux selects and frames the cells whose synthesis source locations fall in
    those lines.
 
@@ -163,7 +164,9 @@ The answers are the same as for What Drives This?: no NetCrux running (launch
 it, or get it), a peer that cannot be reached, a peer that does not acknowledge
 in time, a peer that refuses the connection, and a peer that declines. A decline
 carries NetCrux's own reason, for example that no cell of the open design comes
-from those lines. A file that is not saved to disk has no path to send, so the
+from those lines. When NetCrux shows the lines but says part of the answer is
+elsewhere, for example that some cells from those lines are in other modules,
+the extension relays that reason, so a partial answer is not read as complete. A file that is not saved to disk has no path to send, so the
 command asks you to save it first.
 
 ### The netlist index

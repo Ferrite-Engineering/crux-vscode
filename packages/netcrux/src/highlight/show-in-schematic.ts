@@ -35,6 +35,7 @@ import {
   netCruxAckTimeoutMessage,
   netCruxDeclinedMessage,
   netCruxInstalledOfferLaunchForSourceMessage,
+  netCruxPartialMessage,
   netCruxNotInstalledBoundaryForSourceMessage,
   netCruxUnauthorizedMessage,
   netCruxUnreachableMessage,
@@ -160,6 +161,10 @@ async function sendTo(
       deps.log(`   show in schematic: ${path} → NetCrux (${result.honored ? 'honored' : 'declined'})`);
       if (!result.honored) {
         deps.showInformation(netCruxDeclinedMessage(path, result.reason));
+      } else if (result.reason !== undefined) {
+        // Honoured, but only in part (for example some cells are in other
+        // modules): say so, so a partial answer is not read as complete.
+        deps.showInformation(netCruxPartialMessage(path, result.reason));
       }
       return {
         kind: 'sent',

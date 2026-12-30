@@ -46,6 +46,11 @@ export function netCruxDeclinedMessage(path: string, reason: string | undefined)
     : vscode.l10n.t('NetCrux could not show {0}: {1}', path, reason);
 }
 
+/** NetCrux honoured the request but said part of the answer is elsewhere: [reason] is its own words. */
+export function netCruxPartialMessage(path: string, reason: string): string {
+  return vscode.l10n.t('NetCrux showed {0}: {1}', path, reason);
+}
+
 /** The socket connected but no ack ever arrived. */
 export function netCruxAckTimeoutMessage(): string {
   return vscode.l10n.t('NetCrux did not respond in time. It may be busy; try again in a moment.');

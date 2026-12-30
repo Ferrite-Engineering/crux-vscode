@@ -10,6 +10,7 @@ import {
 import {
   netCruxAckTimeoutMessage,
   netCruxDeclinedMessage,
+  netCruxPartialMessage,
   netCruxUnauthorizedMessage,
   netCruxUnreachableMessage,
   saveFileFirstMessage,
@@ -104,6 +105,13 @@ describe('sourceRangePath: the path CXP §8.2 defines for a source line or range
   it('converts a Windows drive path to / separators and keeps the drive letter', () => {
     expect(sourceRangePath({ fsPath: 'C:\\ws\\rtl\\alu.sv', startLine: 3, endLine: 5 })).toBe(
       'C:/ws/rtl/alu.sv:3-5',
+    );
+  });
+
+  it('keeps the lowercase drive letter VS Code reports in fsPath', () => {
+    // VS Code's Uri.fsPath lowercases the drive letter; it is sent as reported.
+    expect(sourceRangePath({ fsPath: 'c:\\ws\\rtl\\alu.sv', startLine: 3, endLine: 5 })).toBe(
+      'c:/ws/rtl/alu.sv:3-5',
     );
   });
 
@@ -236,15 +244,23 @@ describe('showInSchematic: every failure branch', () => {
     expect(recorder.infos).toEqual([netCruxDeclinedMessage('/ws/rtl/alu.sv:12-14', undefined)]);
   });
 
-  it('keeps a reason that comes with an honoured request out of the toast', async () => {
-    // A peer that shows part of the result honours with a reason; nothing
-    // failed, so nothing is toasted.
+  it('relays the reason of an honoured request that is only a partial answer', async () => {
+    // The receiver honours lines whose cells are also in other modules, with
+    // this reason; the user must not read the framed cells as the whole answer.
+    const reason = 'some cells from those lines are in other modules';
     const { deps, recorder } = baseDeps();
     const outcome = await showInSchematic({
       ...deps,
-      ...withPeer({ kind: 'acked', honored: true, reason: '3 cells are in another module' }, recorder),
+      ...withPeer({ kind: 'acked', honored: true, reason }, recorder),
     });
-    expect(outcome).toMatchObject({ kind: 'sent', honored: true, reason: '3 cells are in another module' });
+    expect(outcome).toMatchObject({ kind: 'sent', honored: true, reason });
+    expect(recorder.infos).toEqual([netCruxPartialMessage('/ws/rtl/alu.sv:12-14', reason)]);
+    expect(recorder.infos[0]).toContain(reason);
+  });
+
+  it('says nothing more when an honoured request carries no reason', async () => {
+    const { deps, recorder } = baseDeps();
+    await showInSchematic({ ...deps, ...withPeer({ kind: 'acked', honored: true }, recorder) });
     expect(recorder.infos).toEqual([]);
   });
 
