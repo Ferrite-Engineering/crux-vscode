@@ -240,9 +240,13 @@ Rules every call follows:
 - **Which waveform:** pass `uri` (a `Uri`, a URI string or an absolute path),
   or leave it out to act on the waveform used last (the last active tab, or
   before any was active the last one opened). A `uri` that names no open
-  waveform is `no-document`. Only `openDocument` opens a file.
+  waveform is `no-document`. Only `openDocument` opens a file. From another
+  extension host pass a `Uri`, which VS Code translates between the hosts; a
+  `vscode-remote://` URI written as a string is not translated, so it is
+  `invalid-argument`.
 - **It waits for the waveform** to finish opening first (`load-failed` when
-  its tab shows why it could not, `not-answered` when it took too long).
+  its tab shows why it could not, `not-answered` when it took too long), and
+  says so before anything else.
 - **At most 256 paths** per call. Names are full, dot separated
   (`top.u_core.pc`).
 
@@ -252,10 +256,10 @@ Rules every call follows:
 | `getOpenDocuments()` | `wavecrux.getOpenDocuments` | `{ documents, lastActiveDocument }`. | `wavecrux.getState` (`tabs`) |
 | `addSignals({ uri?, paths, scope? })` | `wavecrux.addSignals` | Adds each signal, selects it and brings it into view; per path `shown`, `not-found` or `not-answered`. With `scope: true` each path is a scope and every variable beneath it, at any depth, is added. | `add_items`, `focus_item` |
 | `setCursor({ uri?, time, signal? })` | `wavecrux.setCursor` | Moves the primary cursor: `placed`, `placed-elsewhere` (with the viewer's reason), `needs-signal`, `signal-not-found` or `not-answered`. | `set_cursor` |
-| `getValuesAtCursor({ uri?, paths })` | `wavecrux.getValuesAtCursor` | `answered`, with `values` (formatted as the viewer shows them) for the paths that have one, and `cursorLabel`. | `wavecrux.getValueAt` |
+| `getValuesAtCursor({ uri?, paths })` | `wavecrux.getValuesAtCursor` | `answered`, with `values` (formatted as the viewer shows them) at the cursor as it is when you call, for the paths that have one, and `cursorLabel`; `not-answered` when the viewer did not answer. | `wavecrux.getValueAt` |
 | `getViewerState({ uri? })` | `wavecrux.getViewerState` | `{ uri, fileName, format, loaded, selectedSignal?, cursor? }`, or `undefined` for no waveform. | `wavecrux.getState` |
-| `onDidChangeSelection(listener)` | | The user selected in a waveform tab: `{ uri, elements, source: 'viewer' }` (`elements` empty when cleared). | |
-| `onDidMoveCursor(listener)` | | The user moved the primary cursor: `{ uri, time, source: 'viewer' }`. | |
+| `onDidChangeSelection(listener)` | | The user selected in a waveform tab: `{ uri, elements, source: 'viewer' }`. The viewer does not announce a cleared selection. | |
+| `onDidMoveCursor(listener)` | | The viewer reported a new primary cursor time: `{ uri, time, source: 'viewer' }`. The user moved the cursor, or it is the tab's first report of where the cursor is (its first, and its first after a `setCursor`). | |
 | `onDidOpenDocument(listener)`, `onDidCloseDocument(listener)` | | A waveform finished opening, or its tab closed: `{ uri }`. | |
 
 Details that matter:
@@ -276,6 +280,9 @@ Details that matter:
   selection automatically** setting is on (the default). A change your own
   call made is reported by that call's result, not by an event; a marker
   placement is not a selection.
+- **Values are read fresh.** Each `getValuesAtCursor` asks the viewer again,
+  so a read after `setCursor`, or in an `onDidMoveCursor` listener, sees the
+  cursor where it is now. Reads on one tab run one at a time.
 - **Not in version 1:** removing a signal, the second cursor, a cursor
   without a signal, saving or loading the viewer's state, values at a time
   other than the cursor, and events for signals added or removed. Each needs
@@ -300,7 +307,7 @@ them.
 | `waveformViewer.getViewerState` | `wavecrux.getViewerState` | file, loaded, selected signal and cursor; no list of displayed signals |
 | `waveformViewer.getValuesAtTime { instancePaths }` | `wavecrux.getValuesAtCursor { paths }` | at the cursor only; one value per path |
 | `onDidSelectSignal` | `viewer.onDidChangeSelection` | the user's selections |
-| `onDidSetMarker` | `viewer.onDidMoveCursor` | the user's cursor moves, in ticks |
+| `onDidSetMarker` | `viewer.onDidMoveCursor` | the cursor time the tab reports, in ticks |
 | `waveformViewer.removeVariable`, `loadViewerState`, `addSignalValueLink`, the alt marker, `netlistId`, `msb`/`lsb`, `onDidAddVariable`, `onDidRemoveVariable` | none | not in version 1 |
 
 ## What this extension does not do — stated plainly

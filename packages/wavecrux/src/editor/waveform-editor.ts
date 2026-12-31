@@ -287,7 +287,7 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
         formatToken: document.format?.token,
         highlights: unavailable,
         load: refused,
-        values: { valuesAt: () => Promise.resolve({ values: new Map<string, string>() }) },
+        values: { freshValuesAt: () => Promise.resolve({ snapshot: { values: new Map<string, string>() }, settledBy: 'closed' as const }) },
         hierarchy: () => Promise.resolve(undefined),
         selectedSignal: () => undefined,
         noteSelected: () => undefined,

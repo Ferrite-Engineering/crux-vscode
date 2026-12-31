@@ -13,8 +13,8 @@
  * No `vscode` import: the tests drive it with fake tabs and scripted answers.
  */
 import { cxp } from '@crux-vscode/host-core';
-import type { annotate } from '@crux-vscode/host-core';
 import type { WebviewHighlightAnswer, WebviewHighlightRequest } from '../webview/highlight-bridge';
+import type { ValueQueryAnswer, ValueQuerySettledBy } from '../webview/value-query';
 import type { WebviewSelection } from '../webview/selection-navigation';
 import type { HierarchyLookup } from '../links/sim-text';
 import { LINK_LOAD_TIMEOUT_MS, type WaveformLoadState } from '../links/waveform-panels';
@@ -55,12 +55,8 @@ export interface ViewerTab<U> {
   readonly formatToken: string | undefined;
   readonly highlights: { request(request: WebviewHighlightRequest): Promise<WebviewHighlightAnswer> };
   readonly load: { wait(timeoutMs?: number): Promise<WaveformLoadState> };
-  readonly values: {
-    valuesAt(
-      paths: readonly string[],
-      cancellation: annotate.AnnotationCancellation,
-    ): Promise<annotate.SignalValueSnapshot>;
-  };
+  /** The tab's value source: a new query per read, never the cached snapshot. */
+  readonly values: { freshValuesAt(paths: readonly string[]): Promise<ValueQueryAnswer> };
   /** The dump's own names, or `undefined` when the host cannot know them (not a `.vcd`). */
   readonly hierarchy: () => Promise<HierarchyLookup | undefined>;
   /** The signal the tab last had selected (shared with the terminal links). */
@@ -84,8 +80,11 @@ export interface ViewerTabHandle {
 export interface WaveCruxViewerServiceOptions<U> {
   /** The identity two references to one file share. */
   readonly keyOf: (uri: U) => string;
-  /** A caller's reference as a URI, or `undefined` when it is not one. */
-  readonly toUri: (reference: unknown) => U | undefined;
+  /**
+   * A caller's reference as a URI, `undefined` when it is not one, or a
+   * refusal with its own reason (a reference this host cannot read as given).
+   */
+  readonly toUri: (reference: unknown) => U | InvalidArgument | undefined;
   /** Open [uri] in the waveform editor (`vscode.openWith`). */
   readonly open: (uri: U, options: { readonly preserveFocus: boolean }) => Promise<void>;
   /** How long to wait for a tab to appear and its waveform to open. */
@@ -105,6 +104,11 @@ interface TabRecord<U> {
   lastCursorTicks: string | undefined;
   /** The cursor as the state reports it, in the link `t` grammar. */
   cursor: string | undefined;
+  /**
+   * The tail of this tab's API value queries. One query stands per tab and a
+   * new one supersedes the last, so the API's own reads run one at a time.
+   */
+  valueQueue: Promise<unknown>;
 }
 
 const defaultSchedule = (run: () => void, delayMs: number): (() => void) => {
@@ -142,6 +146,16 @@ export function cursorOutcomeOf(
     default:
       return 'not-answered';
   }
+}
+
+/**
+ * How a value query ended, as an API outcome. Decision code: see the mutation
+ * tests. Only the app's own answer is `answered`; a query superseded, timed
+ * out or on a closed panel ended with an empty snapshot that is not the app
+ * saying the names have no value.
+ */
+export function valuesOutcomeOf(settledBy: ValueQuerySettledBy): 'answered' | 'not-answered' {
+  return settledBy === 'answer' ? 'answered' : 'not-answered';
 }
 
 /** The cursor ticks a selection announcement carries, as text, or `undefined`. */
@@ -213,6 +227,7 @@ export class WaveCruxViewerService<U> {
       lastElements: [],
       lastCursorTicks: undefined,
       cursor: undefined,
+      valueQueue: Promise.resolve(),
     };
     this.records.push(record);
     for (const waiter of [...(this.waiters.get(record.key) ?? [])]) waiter(record);
@@ -299,6 +314,7 @@ export class WaveCruxViewerService<U> {
     }
     const uri = this.options.toUri(reference);
     if (uri === undefined) return invalid('uri must be a Uri, a URI string or an absolute path');
+    if (isInvalid(uri)) return uri;
     const key = this.options.keyOf(uri);
     return this.records.find((record) => record.key === key) ?? NO_DOCUMENT;
   }
@@ -327,6 +343,7 @@ export class WaveCruxViewerService<U> {
     if (isInvalid(object)) return object;
     const uri = this.options.toUri(object.uri);
     if (uri === undefined) return invalid('uri must be a Uri, a URI string or an absolute path');
+    if (isInvalid(uri)) return uri;
     const preserveFocus = object.preserveFocus !== false;
     // Listen before opening: the editor may adopt the tab during the open.
     const appeared = this.waitForRecord(this.options.keyOf(uri));
@@ -437,13 +454,16 @@ export class WaveCruxViewerService<U> {
     }
     const record = this.resolve(object.uri);
     if (!('tab' in record)) return record;
+    // A waveform that did not open is said first, as every other call says
+    // it: on such a tab nothing can be selected, and `needs-signal` would
+    // send the caller back with a signal only to hear `load-failed`.
+    const notLoaded = await this.loadedOrWhy(record);
+    if (notLoaded !== undefined) return notLoaded;
     const named = typeof object.signal === 'string' ? object.signal.trim() : undefined;
     const selected = record.tab.selectedSignal();
     const element: ViewerElement | undefined =
       named !== undefined ? { kind: 'signal', path: named } : selected !== undefined ? { kind: selected.kind, path: selected.path } : undefined;
     if (element === undefined) return { outcome: 'needs-signal', uri: record.tab.uri };
-    const notLoaded = await this.loadedOrWhy(record);
-    if (notLoaded !== undefined) return notLoaded;
     if (named !== undefined) {
       const hierarchy = await record.tab.hierarchy();
       if (hierarchy !== undefined && hierarchy.entry(named) !== 'variable') {
@@ -483,6 +503,18 @@ export class WaveCruxViewerService<U> {
     }
   }
 
+  /**
+   * Ask [record]'s app for [paths] after every earlier API read on that tab
+   * has ended, always as a new query (a cached answer may predate the last
+   * cursor move). A throw from the panel is a query that ended unanswered.
+   */
+  private queueValueQuery(record: TabRecord<U>, paths: readonly string[]): Promise<ValueQueryAnswer> {
+    const unanswered: ValueQueryAnswer = { snapshot: { values: new Map() }, settledBy: 'closed' };
+    const run = record.valueQueue.then(() => record.tab.values.freshValuesAt(paths)).catch(() => unanswered);
+    record.valueQueue = run;
+    return run;
+  }
+
   async getValuesAtCursor(args: GetValuesArgs<U>): Promise<GetValuesResult<U>> {
     const object = argsObject(args);
     if (isInvalid(object)) return object;
@@ -492,7 +524,10 @@ export class WaveCruxViewerService<U> {
     if (!('tab' in record)) return record;
     const notLoaded = await this.loadedOrWhy(record);
     if (notLoaded !== undefined) return notLoaded;
-    const snapshot = await record.tab.values.valuesAt(paths, { isCancelled: () => false });
+    const answer = await this.queueValueQuery(record, paths);
+    const uri = record.tab.uri;
+    if (valuesOutcomeOf(answer.settledBy) !== 'answered') return { outcome: 'not-answered', uri };
+    const { snapshot } = answer;
     const entries: [string, string][] = [];
     for (const path of paths) {
       const value = snapshot.values.get(path);
@@ -500,7 +535,7 @@ export class WaveCruxViewerService<U> {
     }
     return {
       outcome: 'answered',
-      uri: record.tab.uri,
+      uri,
       // `fromEntries` defines each name as an own property, so a signal
       // called `__proto__` is a value like any other.
       values: Object.fromEntries(entries),

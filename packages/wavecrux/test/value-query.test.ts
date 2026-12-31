@@ -244,3 +244,60 @@ describe('WebviewValueSource', () => {
     expect((await source.valuesAt(['top.clk'], cancelled)).values.size).toBe(0);
   });
 });
+
+describe('WebviewValueSource.freshValuesAt (the viewer API read)', () => {
+  it('posts a new query even for the standing path list, and returns the new answer', async () => {
+    // The cached snapshot is the app's answer from before its debounced
+    // re-answer: after a cursor move it holds the previous cursor's values.
+    const { source, posted } = harness();
+    const first = source.valuesAt(['top.clk'], NEVER_CANCELLED);
+    await Promise.resolve();
+    source.accept(responseEnvelope({ queryId: posted[0]!.queryId, values: { 'top.clk': '0' } }));
+    await first;
+
+    const fresh = source.freshValuesAt(['top.clk']);
+    await Promise.resolve();
+    expect(posted).toHaveLength(2);
+    expect(posted[1]?.paths).toEqual(['top.clk']);
+    expect(posted[1]?.queryId).not.toBe(posted[0]?.queryId);
+    source.accept(responseEnvelope({ queryId: posted[1]!.queryId, values: { 'top.clk': '1' } }));
+    const answer = await fresh;
+    expect(answer.settledBy).toBe('answer');
+    expect(answer.snapshot.values.get('top.clk')).toBe('1');
+  });
+
+  it('says a query was superseded rather than answering it empty', async () => {
+    const { source, posted } = harness();
+    const earlier = source.freshValuesAt(['top.clk']);
+    await Promise.resolve();
+    const later = source.freshValuesAt(['top.clk']);
+    await Promise.resolve();
+    expect((await earlier).settledBy).toBe('superseded');
+    source.accept(responseEnvelope({ queryId: posted[1]!.queryId, values: { 'top.clk': '1' } }));
+    expect((await later).settledBy).toBe('answer');
+  });
+
+  it('says timeout when the app is silent, and closed for a panel that is gone or not ready', async () => {
+    const { source, fireTimeout } = harness();
+    const silent = source.freshValuesAt(['top.clk']);
+    await Promise.resolve();
+    fireTimeout();
+    expect(await silent).toEqual({ snapshot: { values: new Map() }, settledBy: 'timeout' });
+
+    const closing = source.freshValuesAt(['top.clk']);
+    await Promise.resolve();
+    source.close();
+    expect((await closing).settledBy).toBe('closed');
+    expect((await source.freshValuesAt(['top.clk'])).settledBy).toBe('closed');
+  });
+
+  it('leaves the annotation read cached once the fresh answer stands', async () => {
+    const { source, posted } = harness();
+    const fresh = source.freshValuesAt(['top.clk']);
+    await Promise.resolve();
+    source.accept(responseEnvelope({ queryId: posted[0]!.queryId, values: { 'top.clk': '1' } }));
+    await fresh;
+    expect((await source.valuesAt(['top.clk'], NEVER_CANCELLED)).values.get('top.clk')).toBe('1');
+    expect(posted).toHaveLength(1);
+  });
+});

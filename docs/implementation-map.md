@@ -1173,13 +1173,30 @@ Other extensions drive the WaveCrux viewer through `exports.viewer` and six
   terminal tab's hierarchy and selected signal), so the API asks the app
   nothing new: `addSignals` and `setCursor` are `request_highlight`,
   `getValuesAtCursor` is the value query, `openDocument` is `vscode.openWith`
-  and the `request_open_artifact_ack`. Which tab: the `uri` given, else the last
-  active (the terminal links' rule). For a `.vcd` a name the header lacks is
+  and the `request_open_artifact_ack`. The API's reads use
+  `WebviewValueSource.freshValuesAt`, which always posts a new query: the
+  loop-breaking cache of `valuesAt` holds the answer from before the app's
+  100 ms cursor debounce, so a read straight after `setCursor` would get the
+  previous cursor's values. A tab's API reads run in turn (a promise chain),
+  since a new query supersedes the standing one; a query that ended any way
+  but the app's answer (`settledBy` superseded, timeout, closed) is
+  `not-answered`, never an empty `values`. Which tab: the `uri` given, else
+  the last active (the terminal links' rule). A `vscode-remote` URI given as
+  a string or a plain object is `invalid-argument`: VS Code rewrites a `Uri`
+  between extension hosts but not text, this host keys a remote window's tabs
+  as `file:`, and the window's remote authority is not in the stable API
+  (`env.remoteAuthority` is proposed only), so the text cannot be translated
+  without guessing. For a
+  `.vcd` a name the header lacks is
   answered `not-found` here, never handed to the app's leaf match; for other
   formats the result says `exact: false`. Events come from the app's
   `notify_selection` (user selections and debounced cursor moves; the cursor is
   `wavecrux.cursor_time_fs`, which carries whole ticks), deduplicated, and a
-  marker announcement is neither.
+  marker announcement is neither. The app never announces a cleared selection
+  (`CxpSelectionEmitter` returns on a null selection), so no event reports
+  one. A cursor event is a cursor time other than the last reported: also the
+  tab's first, and the first after a `setCursor` (the app does not announce a
+  cursor placed on request).
 - `register.ts`: the `vscode` wiring; the commands are contributed in
   `package.json` (activation on first call) and hidden from the palette.
 - `extension.ts` returns `{ ...membership.api, viewer }`: the window contract's

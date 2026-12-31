@@ -17,28 +17,47 @@ import { isAbsolute } from 'node:path';
 import * as vscode from 'vscode';
 import { WAVEFORM_VIEW_TYPE } from '../formats';
 import { waveformPanelKey } from '../links/waveform-panels';
-import { WAVECRUX_API_COMMANDS, type WaveCruxViewerApi } from './types';
+import { WAVECRUX_API_COMMANDS, type InvalidArgument, type WaveCruxViewerApi } from './types';
 import { WaveCruxViewerService } from './viewer-service';
 
 /** A URI scheme of two characters or more, so `C:\` stays a path. */
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]+:/;
 
+/** The refusal of a `vscode-remote` URI given as text: see [toWaveformUri]. */
+export const REMOTE_TEXT_REFUSAL: InvalidArgument = {
+  outcome: 'invalid-argument',
+  detail:
+    'a vscode-remote URI given as a string or a plain object is not translated between extension hosts: pass a vscode.Uri',
+};
+
 /**
  * A caller's reference as a `vscode.Uri`: a `Uri`, a URI string, an absolute
  * local path, or a plain `{ scheme, path }` object; otherwise `undefined`.
+ *
+ * A `vscode-remote` URI given as a string or a plain object is refused
+ * ([REMOTE_TEXT_REFUSAL]). VS Code rewrites a `Uri` passed between extension
+ * hosts but not text, so a UI-side caller's
+ * `vscode-remote://ssh-remote+build/w/run.vcd` arrives here as written while
+ * this host, on the remote machine, knows the tab as `file:///w/run.vcd`.
+ * Read as written it would name no open waveform (`no-document` for a tab
+ * that is open); the window's remote authority is not in the stable API
+ * (`env.remoteAuthority` is proposed only), so it cannot be translated here
+ * without guessing which remote the text names. A `Uri` object is taken as
+ * given, whatever its scheme.
  */
-export function toWaveformUri(reference: unknown): vscode.Uri | undefined {
+export function toWaveformUri(reference: unknown): vscode.Uri | InvalidArgument | undefined {
   try {
     if (reference instanceof vscode.Uri) return reference;
     if (typeof reference === 'string') {
       const text = reference.trim();
       if (text.length === 0) return undefined;
-      if (SCHEME.test(text)) return vscode.Uri.parse(text, true);
+      if (SCHEME.test(text)) return refuseRemoteText(vscode.Uri.parse(text, true));
       return isAbsolute(text) ? vscode.Uri.file(text) : undefined;
     }
     if (typeof reference === 'object' && reference !== null) {
       const { scheme, authority, path, query, fragment } = reference as Record<string, unknown>;
       if (typeof scheme !== 'string' || typeof path !== 'string' || scheme.length === 0) return undefined;
+      if (scheme.toLowerCase() === 'vscode-remote') return REMOTE_TEXT_REFUSAL;
       return vscode.Uri.from({
         scheme,
         path,
@@ -51,6 +70,10 @@ export function toWaveformUri(reference: unknown): vscode.Uri | undefined {
     // A malformed URI string is a bad argument, not an error to throw back.
   }
   return undefined;
+}
+
+function refuseRemoteText(uri: vscode.Uri): vscode.Uri | InvalidArgument {
+  return uri.scheme.toLowerCase() === 'vscode-remote' ? REMOTE_TEXT_REFUSAL : uri;
 }
 
 /** Two references to one file share this: case folded where the filesystem folds case. */

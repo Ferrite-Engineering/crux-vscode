@@ -121,6 +121,21 @@ export interface WebviewValueSourceOptions {
 const EMPTY_SNAPSHOT: annotate.SignalValueSnapshot = { values: new Map<string, string>() };
 
 /**
+ * How a query ended. Only `answer` carries the app's word; every other way
+ * ends with an empty snapshot that must not be read as "no such values":
+ * `superseded` (a later query replaced it before the app answered),
+ * `timeout` (the app did not answer in time), `closed` (the panel is gone,
+ * or was never ready).
+ */
+export type ValueQuerySettledBy = 'answer' | 'superseded' | 'timeout' | 'closed';
+
+/** A query's snapshot, and how it ended. */
+export interface ValueQueryAnswer {
+  readonly snapshot: annotate.SignalValueSnapshot;
+  readonly settledBy: ValueQuerySettledBy;
+}
+
+/**
  * The waveform in one webview panel, as `annotate/` wants to see it.
  *
  * One per open waveform tab. `isReady` is false until the panel has been
@@ -133,7 +148,7 @@ export class WebviewValueSource implements annotate.SignalValueSource {
   private queryId: string | undefined;
   private queryPaths: readonly string[] = [];
   private snapshot: annotate.SignalValueSnapshot | undefined;
-  private pending: ((snapshot: annotate.SignalValueSnapshot) => void) | undefined;
+  private pending: ((answer: ValueQueryAnswer) => void) | undefined;
   private cancelTimeout: (() => void) | undefined;
   private ready = false;
   private nextQuery = 0;
@@ -149,7 +164,7 @@ export class WebviewValueSource implements annotate.SignalValueSource {
     this.queryId = undefined;
     this.queryPaths = [];
     this.snapshot = undefined;
-    this.settle(EMPTY_SNAPSHOT);
+    this.settle(EMPTY_SNAPSHOT, 'closed');
   }
 
   isReady(): boolean {
@@ -172,24 +187,47 @@ export class WebviewValueSource implements annotate.SignalValueSource {
     const snapshot = this.snapshot;
     if (snapshot !== undefined && sameOrder(paths, this.queryPaths)) return snapshot;
 
+    const { answered } = await this.postQuery(paths);
+    if (cancellation.isCancelled()) return EMPTY_SNAPSHOT;
+    return (await answered).snapshot;
+  }
+
+  /**
+   * Values for [paths] at the app's cursor as it is now, and how the query
+   * ended.
+   *
+   * Always posts a new query, even for the standing query's own path list:
+   * the cached snapshot is the app's answer from before its last debounced
+   * re-answer, so a caller that has just moved the cursor would read the
+   * previous cursor's values from it. The app answers a new query at once
+   * (`HostAnnotationValueService.accept`). For the public viewer API; RTL
+   * annotation keeps the loop-breaking [valuesAt].
+   */
+  async freshValuesAt(paths: readonly string[]): Promise<ValueQueryAnswer> {
+    if (!this.ready || paths.length === 0) return { snapshot: EMPTY_SNAPSHOT, settledBy: 'closed' };
+    const { answered } = await this.postQuery(paths);
+    return await answered;
+  }
+
+  /** Replace the standing query with [paths]; resolves once the frame is posted. */
+  private async postQuery(paths: readonly string[]): Promise<{ readonly answered: Promise<ValueQueryAnswer> }> {
     const queryId = `wsh-${(this.nextQuery += 1)}`;
     this.queryId = queryId;
     this.queryPaths = [...paths].slice(0, MAX_VALUE_QUERY_PATHS);
     this.snapshot = undefined;
-    this.settle(EMPTY_SNAPSHOT);
+    this.settle(EMPTY_SNAPSHOT, 'superseded');
 
-    const answered = new Promise<annotate.SignalValueSnapshot>((resolve) => {
+    const answered = new Promise<ValueQueryAnswer>((resolve) => {
       this.pending = resolve;
     });
     this.cancelTimeout = (this.options.schedule ?? defaultSchedule)(() => {
       // A silent app is not an error worth surfacing: the editor stays
       // responsive and the decorations simply do not appear.
-      this.settle(EMPTY_SNAPSHOT);
+      this.settle(EMPTY_SNAPSHOT, 'timeout');
     }, this.options.timeoutMs ?? VALUE_QUERY_TIMEOUT_MS);
 
     await this.options.post(valueQueryFrame({ queryId, paths: this.queryPaths }));
-    if (cancellation.isCancelled()) return EMPTY_SNAPSHOT;
-    return await answered;
+    return { answered };
   }
 
   /**
@@ -208,19 +246,19 @@ export class WebviewValueSource implements annotate.SignalValueSource {
     };
     this.snapshot = snapshot;
     const wasPending = this.pending !== undefined;
-    this.settle(snapshot);
+    this.settle(snapshot, 'answer');
     // Unsolicited: the cursor moved. Nothing is waiting, so the host has to
     // be told to re-render.
     if (!wasPending) this.options.onCursorMoved?.();
     return true;
   }
 
-  private settle(snapshot: annotate.SignalValueSnapshot): void {
+  private settle(snapshot: annotate.SignalValueSnapshot, settledBy: ValueQuerySettledBy): void {
     this.cancelTimeout?.();
     this.cancelTimeout = undefined;
     const pending = this.pending;
     this.pending = undefined;
-    pending?.(snapshot);
+    pending?.({ snapshot, settledBy });
   }
 }
 

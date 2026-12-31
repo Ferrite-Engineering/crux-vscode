@@ -16,10 +16,17 @@ import {
   addOutcomeOf,
   cursorOutcomeOf,
   cursorTicksOf,
+  valuesOutcomeOf,
   type ViewerTab,
 } from '../../src/api/viewer-service';
 import { WAVECRUX_API_MAX_PATHS, WAVECRUX_VIEWER_API_VERSION, type ViewerElement } from '../../src/api/types';
 import type { WebviewHighlightAnswer, WebviewHighlightRequest } from '../../src/webview/highlight-bridge';
+import {
+  VALUE_QUERY_KIND,
+  VALUE_RESPONSE_KIND,
+  WebviewValueSource,
+  type ValueQuerySettledBy,
+} from '../../src/webview/value-query';
 import type { HierarchyEntry, HierarchyLookup } from '../../src/links/sim-text';
 import type { WaveformLoadState } from '../../src/links/waveform-panels';
 import type { WebviewSelection } from '../../src/webview/selection-navigation';
@@ -42,6 +49,7 @@ interface FakeTab {
   answers: WebviewHighlightAnswer[];
   loadState: WaveformLoadState;
   snapshot: annotate.SignalValueSnapshot;
+  settledBy: ValueQuerySettledBy;
   selected: ViewerElement | undefined;
 }
 
@@ -55,6 +63,7 @@ function fakeTab(
     answers: [],
     loadState: 'loaded',
     snapshot: { values: new Map() },
+    settledBy: 'answer',
     selected: undefined,
     tab: undefined as unknown as ViewerTab<FakeUri>,
   };
@@ -70,9 +79,9 @@ function fakeTab(
     },
     load: { wait: () => Promise.resolve(state.loadState) },
     values: {
-      valuesAt: (paths) => {
+      freshValuesAt: (paths) => {
         state.valueQueries.push(paths);
-        return Promise.resolve(state.snapshot);
+        return Promise.resolve({ snapshot: state.snapshot, settledBy: state.settledBy });
       },
     },
     hierarchy: () => Promise.resolve(options.hierarchy),
@@ -316,6 +325,19 @@ describe('setCursor', () => {
     expect(tab.requests).toHaveLength(0);
   });
 
+  it('says load-failed before needs-signal on a waveform that did not open', async () => {
+    // Nothing can be selected on such a tab: needs-signal would send the
+    // caller back with a signal, only to hear load-failed then.
+    const viewer = service();
+    const tab = fakeTab('/w/a.fsdb');
+    tab.loadState = 'failed';
+    viewer.adopt(tab.tab);
+    expect(await viewer.api().setCursor({ time: '10ns' })).toEqual({ outcome: 'load-failed', uri: uriOf('/w/a.fsdb') });
+    tab.loadState = 'timeout';
+    expect(await viewer.api().setCursor({ time: '10ns' })).toEqual({ outcome: 'not-answered', uri: uriOf('/w/a.fsdb') });
+    expect(tab.requests).toHaveLength(0);
+  });
+
   it('reports a time the app could not place with its reason, and forgets where the cursor is', async () => {
     const viewer = service();
     const tab = fakeTab('/w/a.fst');
@@ -394,6 +416,115 @@ describe('getValuesAtCursor', () => {
     viewer.adopt(tab.tab);
     expect(await viewer.api().getValuesAtCursor({ paths: [] })).toMatchObject({ outcome: 'invalid-argument' });
     expect(tab.valueQueries).toHaveLength(0);
+  });
+
+  it('answers not-answered, never an empty answered, for a query the app did not answer', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    for (const settledBy of ['superseded', 'timeout', 'closed'] as const) {
+      tab.settledBy = settledBy;
+      expect(await viewer.api().getValuesAtCursor({ paths: ['top.a'] }), settledBy).toEqual({
+        outcome: 'not-answered',
+        uri: uriOf('/w/a.fst'),
+      });
+    }
+  });
+});
+
+/**
+ * The API against the real [WebviewValueSource], with a scripted app that
+ * answers each value query from its cursor at the moment the query arrives
+ * (`HostAnnotationValueService.accept` answers at once) and, like the app,
+ * re-answers a standing query only after its cursor debounce, which this
+ * app never reaches. Replies come a macrotask later, as a webview's would.
+ */
+describe('getValuesAtCursor against the real value source', () => {
+  interface App {
+    readonly viewer: WaveCruxViewerService<FakeUri>;
+    readonly source: WebviewValueSource;
+    readonly queries: { readonly queryId: string; readonly paths: readonly string[] }[];
+    cursor: string;
+    readonly valuesAt: Record<string, Record<string, string>>;
+    /** Replies held back until [release]; `undefined` replies a macrotask later. */
+    held: (() => void)[] | undefined;
+  }
+
+  function release(state: App): void {
+    const held = state.held ?? [];
+    state.held = undefined;
+    for (const reply of held) reply();
+  }
+
+  function app(): App {
+    const viewer = service();
+    const values: WebviewValueSource = new WebviewValueSource({
+      post: (frame) => {
+        if (frame.envelope.kind !== VALUE_QUERY_KIND) return true;
+        const { query_id: queryId, paths } = frame.envelope.payload as { query_id: string; paths: string[] };
+        state.queries.push({ queryId, paths });
+        const atCursor = state.valuesAt[state.cursor] ?? {};
+        const answer = Object.fromEntries(paths.filter((path) => path in atCursor).map((path) => [path, atCursor[path]]));
+        const reply = (): void => {
+          values.accept({ kind: VALUE_RESPONSE_KIND, payload: { query_id: queryId, values: answer } });
+        };
+        if (state.held !== undefined) state.held.push(reply);
+        else setImmediate(reply);
+        return true;
+      },
+    });
+    const state: App = { viewer, source: values, queries: [], cursor: '0', valuesAt: {}, held: undefined };
+    values.open();
+    const tab = fakeTab('/w/a.fst');
+    tab.selected = { kind: 'signal', path: 'top.a' };
+    (tab.tab as { values: ViewerTab<FakeUri>['values'] }).values = values;
+    (tab.tab as { highlights: ViewerTab<FakeUri>['highlights'] }).highlights = {
+      // The app moves its cursor and acknowledges at once.
+      request: (request) => {
+        if (request.time !== undefined) state.cursor = request.time;
+        return Promise.resolve({ outcome: 'honored' });
+      },
+    };
+    viewer.adopt(tab.tab);
+    return state;
+  }
+
+  it('reads the cursor where setCursor put it, posting a new query for the same paths', async () => {
+    const state = app();
+    state.valuesAt['10ns'] = { 'top.a': "8'h10" };
+    state.valuesAt['20ns'] = { 'top.a': "8'h20" };
+    const api = state.viewer.api();
+    expect(await api.setCursor({ time: '10ns' })).toMatchObject({ outcome: 'placed' });
+    expect(await api.getValuesAtCursor({ paths: ['top.a'] })).toMatchObject({ outcome: 'answered', values: { 'top.a': "8'h10" } });
+    expect(await api.setCursor({ time: '20ns' })).toMatchObject({ outcome: 'placed' });
+    expect(await api.getValuesAtCursor({ paths: ['top.a'] })).toMatchObject({ outcome: 'answered', values: { 'top.a': "8'h20" } });
+    expect(state.queries.map((query) => query.paths)).toEqual([['top.a'], ['top.a']]);
+  });
+
+  it('runs two overlapping reads on one tab in turn, each answered with its own values', async () => {
+    const state = app();
+    state.valuesAt['0'] = { 'top.a': '1', 'top.b': '0' };
+    const api = state.viewer.api();
+    const [a, b] = await Promise.all([
+      api.getValuesAtCursor({ paths: ['top.a'] }),
+      api.getValuesAtCursor({ paths: ['top.b'] }),
+    ]);
+    expect(a).toMatchObject({ outcome: 'answered', values: { 'top.a': '1' } });
+    expect(b).toMatchObject({ outcome: 'answered', values: { 'top.b': '0' } });
+    expect(state.queries.map((query) => query.paths)).toEqual([['top.a'], ['top.b']]);
+  });
+
+  it('answers not-answered when another reader replaced the query before the app answered', async () => {
+    const state = app();
+    state.valuesAt['0'] = { 'top.a': '1', 'top.x': '0' };
+    state.held = [];
+    const read = state.viewer.api().getValuesAtCursor({ paths: ['top.a'] });
+    while (state.queries.length === 0) await new Promise((resolve) => setImmediate(resolve));
+    // RTL annotation re-renders and asks for its own viewport meanwhile.
+    const annotation = state.source.valuesAt(['top.x'], { isCancelled: () => false });
+    release(state);
+    expect(await read).toEqual({ outcome: 'not-answered', uri: uriOf('/w/a.fst') });
+    expect((await annotation).values.get('top.x')).toBe('0');
   });
 });
 
@@ -574,5 +705,26 @@ describe('mutation proof: answer to outcome', () => {
       (answer) => (answer.outcome === 'refused' ? 'signal-not-found' : answer.outcome === 'honored' && answer.detail !== undefined ? 'placed-elsewhere' : 'placed'),
     ];
     for (const mutant of mutants) expect(disagreements(mutant, cursorOracle)).toBeGreaterThan(0);
+  });
+
+  // How a value query ended, to an outcome. The oracle: only the app's own
+  // response (`accept` of a matching `crux.value_response`) is an answer; the
+  // empty snapshot every other ending carries is not the app's word.
+  const endings: ValueQuerySettledBy[] = ['answer', 'superseded', 'timeout', 'closed'];
+  const valuesOracle = ['answered', 'not-answered', 'not-answered', 'not-answered'];
+  const valuesDisagreements = (mapper: (settledBy: ValueQuerySettledBy) => string): number =>
+    endings.filter((settledBy, index) => mapper(settledBy) !== valuesOracle[index]).length;
+
+  it('the shipped values mapper agrees with the oracle, and every broken one is caught', () => {
+    expect(valuesDisagreements(valuesOutcomeOf)).toBe(0);
+    const mutants: ((settledBy: ValueQuerySettledBy) => string)[] = [
+      // The shipped bug: every ending read as an answer.
+      () => 'answered',
+      // A superseded query read as an answer (empty values).
+      (settledBy) => (settledBy === 'timeout' || settledBy === 'closed' ? 'not-answered' : 'answered'),
+      // Only a timeout counted as silence.
+      (settledBy) => (settledBy === 'timeout' ? 'not-answered' : 'answered'),
+    ];
+    for (const mutant of mutants) expect(valuesDisagreements(mutant)).toBeGreaterThan(0);
   });
 });

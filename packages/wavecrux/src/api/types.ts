@@ -38,8 +38,11 @@ export interface ApiDisposable {
 }
 
 /**
- * A waveform named by a caller: a `vscode.Uri`, a URI string (`file:///…`,
- * `vscode-remote://…`) or an absolute local path.
+ * A waveform named by a caller: a `vscode.Uri`, a URI string (`file:///…`)
+ * or an absolute path on the machine WaveCrux runs on. Across extension hosts
+ * (a UI-side caller in a Remote SSH window) pass a `Uri`, which VS Code
+ * translates between the hosts; a `vscode-remote` URI given as a string or a
+ * plain object is not translated, and is answered `invalid-argument`.
  */
 export type WaveformReference<U> = U | string;
 
@@ -151,16 +154,21 @@ export type GetValuesResult<U> =
       readonly outcome: 'answered';
       readonly uri: U;
       /**
-       * The value at the primary cursor (or the start of the dump when no
-       * cursor is placed) for each path that has one, formatted as the viewer
-       * shows it. A path is absent when the dump has no such name, it has no
-       * value there, or the app did not answer in time.
+       * The value at the primary cursor as it is when the call is made (or
+       * the start of the dump when no cursor is placed) for each path that
+       * has one, formatted as the viewer shows it. A path is absent only
+       * when the dump has no such name or it has no value there: an app that
+       * did not answer is `not-answered`, never an empty `values`.
        */
       readonly values: Readonly<Record<string, string>>;
       /** The cursor's time as the viewer labels it (`1.25 us`), when the app gave one. */
       readonly cursorLabel?: string;
     }
   | { readonly outcome: 'load-failed'; readonly uri: U }
+  /**
+   * The waveform did not finish opening in time, or the app did not answer
+   * the query (in time, or before another query on the tab replaced it).
+   */
   | { readonly outcome: 'not-answered'; readonly uri: U }
   | NoDocument
   | InvalidArgument;
@@ -192,17 +200,29 @@ export interface ViewerState<U> {
 
 export interface SelectionEvent<U> {
   readonly uri: U;
-  /** The selected elements, primary first; empty for a cleared selection. */
+  /**
+   * The selected elements, primary first. The viewer does not announce a
+   * selection being cleared, so no event says so: a listener hears the next
+   * selection, not the clearing.
+   */
   readonly elements: readonly ViewerElement[];
   /** Always `viewer` in version 1: the user selected in the waveform tab. */
   readonly source: 'viewer';
 }
 
+/**
+ * The viewer reported a primary cursor time other than the one it last
+ * reported for the tab. That is the user moving the cursor, or the viewer's
+ * first report of where the cursor is: on a tab's first announcement that
+ * carries a cursor time, and on the first after a `setCursor` (the viewer
+ * does not announce a cursor placed at a caller's request, so the next
+ * announcement is the first word on where it is, moved or not).
+ */
 export interface CursorEvent<U> {
   readonly uri: U;
   /** Whole ticks of the dump's timescale, in the link `t` grammar (`setCursor` takes it back). */
   readonly time: string;
-  /** Always `viewer` in version 1: the user moved the cursor in the waveform tab. */
+  /** Always `viewer` in version 1: reported by the waveform tab, never by this API. */
   readonly source: 'viewer';
 }
 
@@ -220,6 +240,7 @@ export interface WaveCruxViewerApi<U> {
   addSignals(args: AddSignalsArgs<U>): Promise<AddSignalsResult<U>>;
   /** Move the primary cursor, through a signal. */
   setCursor(args: SetCursorArgs<U>): Promise<SetCursorResult<U>>;
+  /** Read values at the primary cursor; each call asks the app afresh, and calls on one tab run in turn. */
   getValuesAtCursor(args: GetValuesArgs<U>): Promise<GetValuesResult<U>>;
   getViewerState(args?: ViewerStateArgs<U>): ViewerState<U> | undefined;
   onDidChangeSelection(listener: (event: SelectionEvent<U>) => void): ApiDisposable;
