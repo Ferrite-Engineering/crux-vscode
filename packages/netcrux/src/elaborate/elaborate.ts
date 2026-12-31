@@ -58,10 +58,18 @@ export interface ElaborationFs {
   readonly mkdir: (fsPath: string) => Promise<void>;
   /** Make a new folder named [prefix] plus a unique suffix, as `fs.mkdtemp`; resolves to its path. */
   readonly mkdtemp: (prefix: string) => Promise<string>;
+  /**
+   * Make [linkPath] a link to the folder [target] (a directory junction on
+   * Windows, which needs no privilege); rejects when it cannot.
+   */
+  readonly symlink: (target: string, linkPath: string) => Promise<void>;
 }
 
 /** The name, before mkdtemp's suffix, of the folder each slang run's command file goes in. */
 export const SLANG_FOLDER_PREFIX = 'netcrux-slang-';
+
+/** The name, before mkdtemp's suffix, of the folder each read_verilog run's include links go in. */
+export const INCLUDE_LINK_FOLDER_PREFIX = 'netcrux-inc-';
 
 /** What one elaboration needs. */
 export interface ElaborationDeps {
@@ -75,7 +83,8 @@ export interface ElaborationDeps {
   readonly jsonName: string;
   /**
    * A folder whose path has no white space, in which each slang run makes its
-   * own folder for its command file; `undefined` when there is none.
+   * own folder for its command file, and for the links to include folders
+   * holding white space; `undefined` when there is none.
    */
   readonly slangDir: string | undefined;
   /** Whether this Yosys has yosys-slang (asked only when needed; cached by the caller). */
@@ -258,20 +267,48 @@ async function run(design: RtlDesign, chosen: TopChoice, deps: ElaborationDeps):
     // mkdtemp (a fresh name, private to this user): two runs at once, from
     // two previews or two windows, never read each other's file.
     let slangFolder: string | undefined;
+    let linkFolder: string | undefined;
     let slangCommandFile: string | undefined;
     if (frontend === 'slang' && deps.slangDir !== undefined) {
       slangFolder = await deps.fs.mkdtemp(path.join(deps.slangDir, SLANG_FOLDER_PREFIX));
       slangCommandFile = path.join(slangFolder, 'read-slang.f');
     }
     try {
+      // read_verilog takes `-I <dir>` bare, so a folder holding white space is
+      // reached through a link in a white-space-free folder of this run's own,
+      // as crux_yosys's YosysRunner does. slang's command file quotes paths.
+      let includeDirs = base.includeDirs;
+      if (frontend === 'verilog' && includeDirs.some((dir) => /\s/.test(dir))) {
+        const parent = deps.slangDir;
+        if (parent === undefined) throw new ScriptError('include', includeDirs.find((dir) => /\s/.test(dir)) ?? '');
+        linkFolder = await deps.fs.mkdtemp(path.join(parent, INCLUDE_LINK_FOLDER_PREFIX));
+        const folder = linkFolder;
+        const linked: string[] = [];
+        for (const [index, dir] of includeDirs.entries()) {
+          if (!/\s/.test(dir)) {
+            linked.push(dir);
+            continue;
+          }
+          const link = path.join(folder, `inc${String(index)}`);
+          try {
+            await deps.fs.symlink(path.resolve(cwd, dir), link);
+          } catch {
+            throw new ScriptError('include', dir);
+          }
+          linked.push(link);
+        }
+        includeDirs = linked;
+      }
       if (slangCommandFile !== undefined) await deps.fs.writeFile(slangCommandFile, buildSlangCommandFile(base));
-      const args = buildYosysArguments({ ...base, frontend, slangCommandFile });
+      const args = buildYosysArguments({ ...base, includeDirs, frontend, slangCommandFile });
       await deps.fs.remove(tempJson);
       const result = await deps.spawn({ command: deps.yosys, args, cwd, timeoutMs: budgetMs, signal: deps.signal });
       stopUnlessExited(result, 'Yosys', budgetMs);
       return result;
     } finally {
       if (slangFolder !== undefined) await deps.fs.remove(slangFolder).catch(() => undefined);
+      // Removing the folder removes the links, never the folders they name.
+      if (linkFolder !== undefined) await deps.fs.remove(linkFolder).catch(() => undefined);
     }
   };
 

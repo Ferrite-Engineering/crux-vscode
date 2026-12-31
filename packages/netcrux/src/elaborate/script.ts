@@ -18,8 +18,10 @@
  * a path is ever interpreted by one. The Yosys script itself is one argument
  * Yosys splits at `;`, and it quotes file names, so a path or define holding a
  * double quote, a semicolon or a line break is refused before anything runs,
- * and an include folder or define holding white space too (Yosys takes those
- * bare). [ScriptError] carries what was refused.
+ * and a define holding white space too (Yosys takes those bare). An include
+ * folder holding white space is refused here too; `elaborate.ts` reaches it
+ * through a temporary link before building the script. [ScriptError] carries
+ * what was refused.
  */
 import type { SourceLanguage } from './design-kind';
 

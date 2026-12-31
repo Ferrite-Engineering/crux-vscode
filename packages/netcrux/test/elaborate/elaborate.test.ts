@@ -207,6 +207,81 @@ describe('one elaboration', () => {
     expect(fs.tempDirs.size).toBe(0);
   });
 
+  describe('an include folder holding white space', () => {
+    const design = () => rtlDesign([V('/w/top.v')], { includeDirs: ['/w/plain', '/w/My Designs/inc'] });
+
+    it('is reached through a temporary link, never by its own path', async () => {
+      const fs = new FakeFs();
+      const spawner = new FakeSpawner(fs, (request) => yosysOk(request, SINGLE_LOG));
+      const outcome = await elaborate(design(), NO_TOP_CHOICE, elaborationDeps(fs, spawner));
+      expect(outcome.kind).toBe('ok');
+      const link = '/tmp/slang/netcrux-inc-000001/inc1';
+      expect(fs.links).toEqual([['/w/My Designs/inc', link]]);
+      const script = spawner.scripts()[0] ?? '';
+      expect(script).toContain(`-I /w/plain -I ${link} `);
+      expect(script).not.toContain('My Designs');
+    });
+
+    it('leaves no link folder behind after a success', async () => {
+      const fs = new FakeFs();
+      const spawner = new FakeSpawner(fs, (request) => yosysOk(request, SINGLE_LOG));
+      await elaborate(design(), NO_TOP_CHOICE, elaborationDeps(fs, spawner));
+      expect(fs.tempDirs.size).toBe(0);
+      expect(fs.liveLinks.size).toBe(0);
+    });
+
+    it('leaves no link folder behind after a failure', async () => {
+      const fs = new FakeFs();
+      const spawner = new FakeSpawner(fs, () => ({ result: exited(1, 'ERROR: boom\n') }));
+      const outcome = await elaborate(design(), NO_TOP_CHOICE, elaborationDeps(fs, spawner));
+      expect(outcome.kind).toBe('failed');
+      expect(fs.tempDirs.size).toBe(0);
+      expect(fs.liveLinks.size).toBe(0);
+    });
+
+    it('makes no link when no folder holds white space', async () => {
+      const fs = new FakeFs();
+      const spawner = new FakeSpawner(fs, (request) => yosysOk(request, SINGLE_LOG));
+      await elaborate(rtlDesign([V('/w/top.v')], { includeDirs: ['/w/inc'] }), NO_TOP_CHOICE, elaborationDeps(fs, spawner));
+      expect(fs.links).toEqual([]);
+    });
+
+    it('is refused, with nothing run, when a link cannot be made (a Windows share, no privilege)', async () => {
+      const fs = new FakeFs();
+      fs.symlinkFails = true;
+      const spawner = new FakeSpawner(fs, (request) => yosysOk(request, SINGLE_LOG));
+      const outcome = await elaborate(design(), NO_TOP_CHOICE, elaborationDeps(fs, spawner));
+      expect(outcome.kind).toBe('invalid');
+      expect(spawner.requests).toEqual([]);
+      expect(fs.tempDirs.size).toBe(0);
+    });
+
+    it('is refused when there is no white-space-free folder to hold the link', async () => {
+      const fs = new FakeFs();
+      const spawner = new FakeSpawner(fs, (request) => yosysOk(request, SINGLE_LOG));
+      const outcome = await elaborate(design(), NO_TOP_CHOICE, elaborationDeps(fs, spawner, { slangDir: undefined }));
+      expect(outcome.kind).toBe('invalid');
+      expect(spawner.requests).toEqual([]);
+    });
+
+    it('stays quoted in slang\'s command file, with no link', async () => {
+      const fs = new FakeFs();
+      const spawner = new FakeSpawner(fs, (request, index) =>
+        index === 0 ? { result: exited(1, SV_GAP) } : yosysOk(request, SINGLE_LOG),
+      );
+      const outcome = await elaborate(
+        rtlDesign([SV('/w/gap.sv')], { includeDirs: ['/w/My Designs/inc'] }),
+        NO_TOP_CHOICE,
+        elaborationDeps(fs, spawner, { slang: true }),
+      );
+      expect(outcome.kind).toBe('ok');
+      expect(fs.written.some(([, text]) => text.includes('-I "/w/My Designs/inc"'))).toBe(true);
+      // The first (read_verilog) run linked it; the slang run did not link again.
+      expect(fs.links.length).toBe(1);
+      expect(fs.tempDirs.size).toBe(0);
+    });
+  });
+
   it('reports the read_verilog failure when this Yosys has no yosys-slang', async () => {
     const fs = new FakeFs();
     const spawner = new FakeSpawner(fs, () => ({ result: exited(1, SV_GAP) }));

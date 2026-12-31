@@ -13,6 +13,11 @@ export class FakeFs implements ElaborationFs {
   readonly written: [string, string][] = [];
   /** Folders made by mkdtemp and not yet removed. */
   readonly tempDirs = new Set<string>();
+  /** Every symlink made, as [target, link], kept after removal. */
+  readonly links: [string, string][] = [];
+  /** Links made and not yet removed. */
+  readonly liveLinks = new Set<string>();
+  symlinkFails = false;
   private tempCount = 0;
 
   readFile = (fsPath: string): Promise<string> => {
@@ -29,6 +34,12 @@ export class FakeFs implements ElaborationFs {
     this.tempDirs.add(dir);
     return Promise.resolve(dir);
   };
+  symlink = (target: string, linkPath: string): Promise<void> => {
+    if (this.symlinkFails) return Promise.reject(new Error('EPERM'));
+    this.links.push([target, linkPath]);
+    this.liveLinks.add(linkPath);
+    return Promise.resolve();
+  };
   rename = (from: string, to: string): Promise<void> => {
     const text = this.files.get(from);
     if (text === undefined) return Promise.reject(new Error(`ENOENT ${from}`));
@@ -42,6 +53,7 @@ export class FakeFs implements ElaborationFs {
     this.files.delete(fsPath);
     for (const file of [...this.files.keys()]) if (file.startsWith(`${fsPath}/`)) this.files.delete(file);
     this.tempDirs.delete(fsPath);
+    for (const link of [...this.liveLinks]) if (link.startsWith(`${fsPath}/`)) this.liveLinks.delete(link);
     return Promise.resolve();
   };
   size = (fsPath: string): Promise<number> => Promise.resolve(this.files.get(fsPath)?.length ?? 0);

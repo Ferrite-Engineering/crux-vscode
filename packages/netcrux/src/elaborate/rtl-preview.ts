@@ -24,7 +24,7 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
@@ -232,6 +232,7 @@ export class RtlPreviewController implements vscode.Disposable {
                 await mkdir(fsPath, { recursive: true });
               },
               mkdtemp: (prefix) => mkdtemp(prefix),
+              symlink: (target, linkPath) => symlink(target, linkPath, 'junction'),
             },
             pickTop: async (candidates, tool) => {
               const name = path.basename(design.target);
