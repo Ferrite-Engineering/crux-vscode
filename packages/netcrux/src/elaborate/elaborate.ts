@@ -268,6 +268,8 @@ async function run(design: RtlDesign, chosen: TopChoice, deps: ElaborationDeps):
     // two previews or two windows, never read each other's file.
     let slangFolder: string | undefined;
     let linkFolder: string | undefined;
+    // [link, the folder it stands for], so the run's own messages name the user's folder.
+    const linkTargets: Array<readonly [string, string]> = [];
     let slangCommandFile: string | undefined;
     if (frontend === 'slang' && deps.slangDir !== undefined) {
       slangFolder = await deps.fs.mkdtemp(path.join(deps.slangDir, SLANG_FOLDER_PREFIX));
@@ -280,7 +282,7 @@ async function run(design: RtlDesign, chosen: TopChoice, deps: ElaborationDeps):
       let includeDirs = base.includeDirs;
       if (frontend === 'verilog' && includeDirs.some((dir) => /\s/.test(dir))) {
         const parent = deps.slangDir;
-        if (parent === undefined) throw new ScriptError('include', includeDirs.find((dir) => /\s/.test(dir)) ?? '');
+        if (parent === undefined) throw new ScriptError('include-link', includeDirs.find((dir) => /\s/.test(dir)) ?? '');
         linkFolder = await deps.fs.mkdtemp(path.join(parent, INCLUDE_LINK_FOLDER_PREFIX));
         const folder = linkFolder;
         const linked: string[] = [];
@@ -290,11 +292,13 @@ async function run(design: RtlDesign, chosen: TopChoice, deps: ElaborationDeps):
             continue;
           }
           const link = path.join(folder, `inc${String(index)}`);
+          const target = path.resolve(cwd, dir);
           try {
-            await deps.fs.symlink(path.resolve(cwd, dir), link);
+            await deps.fs.symlink(target, link);
           } catch {
-            throw new ScriptError('include', dir);
+            throw new ScriptError('include-link', dir);
           }
+          linkTargets.push([link, target]);
           linked.push(link);
         }
         includeDirs = linked;
@@ -304,7 +308,15 @@ async function run(design: RtlDesign, chosen: TopChoice, deps: ElaborationDeps):
       await deps.fs.remove(tempJson);
       const result = await deps.spawn({ command: deps.yosys, args, cwd, timeoutMs: budgetMs, signal: deps.signal });
       stopUnlessExited(result, 'Yosys', budgetMs);
-      return result;
+      // Yosys names an included file by the -I folder it found it through, and
+      // the links are gone once this run ends: name the user's folder instead.
+      let stderr = result.stderr;
+      for (const [link, target] of linkTargets) {
+        for (const separator of new Set([path.sep, '/'])) {
+          stderr = stderr.split(`${link}${separator}`).join(`${target}${path.sep}`);
+        }
+      }
+      return stderr === result.stderr ? result : { ...result, stderr };
     } finally {
       if (slangFolder !== undefined) await deps.fs.remove(slangFolder).catch(() => undefined);
       // Removing the folder removes the links, never the folders they name.

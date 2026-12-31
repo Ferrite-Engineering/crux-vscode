@@ -28,7 +28,7 @@ import type { SourceLanguage } from './design-kind';
 /** A request Yosys cannot be given. */
 export class ScriptError extends Error {
   constructor(
-    readonly what: 'path' | 'define' | 'include' | 'top',
+    readonly what: 'path' | 'define' | 'include' | 'include-link' | 'top',
     readonly value: string,
   ) {
     super(`${what}: ${value}`);

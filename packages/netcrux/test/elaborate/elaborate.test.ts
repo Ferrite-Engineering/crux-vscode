@@ -225,7 +225,8 @@ describe('one elaboration', () => {
     it('leaves no link folder behind after a success', async () => {
       const fs = new FakeFs();
       const spawner = new FakeSpawner(fs, (request) => yosysOk(request, SINGLE_LOG));
-      await elaborate(design(), NO_TOP_CHOICE, elaborationDeps(fs, spawner));
+      const outcome = await elaborate(design(), NO_TOP_CHOICE, elaborationDeps(fs, spawner));
+      expect(outcome.kind).toBe('ok');
       expect(fs.tempDirs.size).toBe(0);
       expect(fs.liveLinks.size).toBe(0);
     });
@@ -251,7 +252,7 @@ describe('one elaboration', () => {
       fs.symlinkFails = true;
       const spawner = new FakeSpawner(fs, (request) => yosysOk(request, SINGLE_LOG));
       const outcome = await elaborate(design(), NO_TOP_CHOICE, elaborationDeps(fs, spawner));
-      expect(outcome.kind).toBe('invalid');
+      expect(outcome).toMatchObject({ kind: 'invalid', error: { what: 'include-link', value: '/w/My Designs/inc' } });
       expect(spawner.requests).toEqual([]);
       expect(fs.tempDirs.size).toBe(0);
     });
@@ -260,8 +261,31 @@ describe('one elaboration', () => {
       const fs = new FakeFs();
       const spawner = new FakeSpawner(fs, (request) => yosysOk(request, SINGLE_LOG));
       const outcome = await elaborate(design(), NO_TOP_CHOICE, elaborationDeps(fs, spawner, { slangDir: undefined }));
-      expect(outcome.kind).toBe('invalid');
+      expect(outcome).toMatchObject({ kind: 'invalid', error: { what: 'include-link', value: '/w/My Designs/inc' } });
       expect(spawner.requests).toEqual([]);
+    });
+
+    it('names the user\'s folder, not the removed link, in a header\'s error', async () => {
+      const fs = new FakeFs();
+      const spawner = new FakeSpawner(fs, () => ({
+        result: exited(1, '/tmp/slang/netcrux-inc-000001/inc1/defs.vh:3: ERROR: boom\n'),
+      }));
+      const outcome = await elaborate(design(), NO_TOP_CHOICE, elaborationDeps(fs, spawner));
+      expect(outcome).toMatchObject({ kind: 'failed', messages: [{ file: '/w/My Designs/inc/defs.vh', line: 3 }] });
+    });
+
+    it('still falls back to slang for a return statement in a linked header', async () => {
+      const fs = new FakeFs();
+      fs.files.set('/w/My Designs/inc/defs.vh', 'function f;\n  x;\n  return 1;\nendfunction\n');
+      const spawner = new FakeSpawner(fs, (request, index) =>
+        index === 0
+          ? { result: exited(1, "/tmp/slang/netcrux-inc-000001/inc1/defs.vh:3: ERROR: syntax error, unexpected TOK_ID\n") }
+          : yosysOk(request, SINGLE_LOG),
+      );
+      const outcome = await elaborate(design(), NO_TOP_CHOICE, elaborationDeps(fs, spawner, { slang: true }));
+      expect(outcome.kind).toBe('ok');
+      expect(spawner.requests).toHaveLength(2);
+      expect(spawner.scripts()[1]).toContain('read_slang');
     });
 
     it('stays quoted in slang\'s command file, with no link', async () => {

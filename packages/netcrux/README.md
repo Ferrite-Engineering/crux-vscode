@@ -94,7 +94,10 @@ your machine and opens the preview on the result.
 
 Paths and defines that Yosys cannot take in a script are refused before
 anything runs: a double quote, a semicolon or a line break anywhere, and white
-space in an include folder or a define. The netlist is written to the
+space in a define. An include folder holding white space is reached through a
+temporary link in a white-space-free temporary folder, removed after the run;
+it is refused only when no such folder exists or the link cannot be made (for
+example a junction to a network share on Windows). The netlist is written to the
 extension's own storage, never into your folders.
 
 ### Open in NetCrux

@@ -127,6 +127,7 @@
   "Yosys cannot be given the path {0}: it holds a double quote, a semicolon or a line break.": "无法将路径 {0} 传给 Yosys：其中含有双引号、分号或换行符。",
   "Yosys cannot be given the define {0}: it holds white space, a double quote, a semicolon or a line break.": "无法将宏定义 {0} 传给 Yosys：其中含有空白、双引号、分号或换行符。",
   "Yosys cannot be given the include folder {0}: it holds white space, a double quote, a semicolon or a line break.": "无法将包含文件夹 {0} 传给 Yosys：其中含有空白、双引号、分号或换行符。",
+  "A temporary link to the include folder {0} could not be made, and Yosys cannot be given a folder holding white space.": "无法为包含文件夹 {0} 创建临时链接，而 Yosys 无法接收含有空白的文件夹。",
   "{0} is not a module name Yosys can be given.": "{0} 不是可以传给 Yosys 的模块名。",
   "Select a Yosys JSON netlist, a Verilog, SystemVerilog or VHDL file, a .f filelist or a .crux-project manifest to preview.": "请选择要预览的 Yosys JSON 网表、Verilog、SystemVerilog 或 VHDL 文件、.f 文件列表或 .crux-project 清单。",
   "The schematic preview runs Yosys on your RTL, so it needs a trusted folder. This folder is not trusted: a netlist you open still previews, but RTL is not elaborated until you trust it.": "原理图预览会对你的 RTL 运行 Yosys，因此需要受信任的文件夹。此文件夹不受信任：你打开的网表仍可预览，但在你信任它之前不会细化 RTL。",

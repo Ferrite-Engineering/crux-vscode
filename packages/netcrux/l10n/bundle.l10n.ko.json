@@ -127,6 +127,7 @@
   "Yosys cannot be given the path {0}: it holds a double quote, a semicolon or a line break.": "경로 {0}을(를) Yosys에 전달할 수 없습니다. 큰따옴표, 세미콜론 또는 줄 바꿈이 들어 있습니다.",
   "Yosys cannot be given the define {0}: it holds white space, a double quote, a semicolon or a line break.": "매크로 정의 {0}을(를) Yosys에 전달할 수 없습니다. 공백, 큰따옴표, 세미콜론 또는 줄 바꿈이 들어 있습니다.",
   "Yosys cannot be given the include folder {0}: it holds white space, a double quote, a semicolon or a line break.": "포함 폴더 {0}을(를) Yosys에 전달할 수 없습니다. 공백, 큰따옴표, 세미콜론 또는 줄 바꿈이 들어 있습니다.",
+  "A temporary link to the include folder {0} could not be made, and Yosys cannot be given a folder holding white space.": "포함 폴더 {0}에 대한 임시 링크를 만들 수 없었습니다. Yosys에는 공백이 들어 있는 폴더를 전달할 수 없습니다.",
   "{0} is not a module name Yosys can be given.": "{0}은(는) Yosys에 전달할 수 있는 모듈 이름이 아닙니다.",
   "Select a Yosys JSON netlist, a Verilog, SystemVerilog or VHDL file, a .f filelist or a .crux-project manifest to preview.": "미리 볼 Yosys JSON 넷리스트, Verilog, SystemVerilog 또는 VHDL 파일, .f 파일 목록 또는 .crux-project 매니페스트를 선택하세요.",
   "The schematic preview runs Yosys on your RTL, so it needs a trusted folder. This folder is not trusted: a netlist you open still previews, but RTL is not elaborated until you trust it.": "회로도 미리보기는 RTL에 Yosys를 실행하므로 신뢰할 수 있는 폴더가 필요합니다. 이 폴더는 신뢰되지 않았습니다. 연 넷리스트는 계속 미리 볼 수 있지만, 폴더를 신뢰하기 전에는 RTL을 엘라보레이션하지 않습니다.",

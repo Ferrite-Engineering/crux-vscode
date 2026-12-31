@@ -127,6 +127,7 @@
   "Yosys cannot be given the path {0}: it holds a double quote, a semicolon or a line break.": "パス {0} は Yosys に渡せません。二重引用符、セミコロン、または改行が含まれています。",
   "Yosys cannot be given the define {0}: it holds white space, a double quote, a semicolon or a line break.": "マクロ定義 {0} は Yosys に渡せません。空白、二重引用符、セミコロン、または改行が含まれています。",
   "Yosys cannot be given the include folder {0}: it holds white space, a double quote, a semicolon or a line break.": "インクルードフォルダー {0} は Yosys に渡せません。空白、二重引用符、セミコロン、または改行が含まれています。",
+  "A temporary link to the include folder {0} could not be made, and Yosys cannot be given a folder holding white space.": "インクルードフォルダー {0} への一時リンクを作成できませんでした。Yosys に空白を含むフォルダーは渡せません。",
   "{0} is not a module name Yosys can be given.": "{0} は Yosys に渡せるモジュール名ではありません。",
   "Select a Yosys JSON netlist, a Verilog, SystemVerilog or VHDL file, a .f filelist or a .crux-project manifest to preview.": "プレビューする Yosys JSON ネットリスト、Verilog、SystemVerilog、VHDL ファイル、.f ファイルリスト、または .crux-project マニフェストを選択してください。",
   "The schematic preview runs Yosys on your RTL, so it needs a trusted folder. This folder is not trusted: a netlist you open still previews, but RTL is not elaborated until you trust it.": "回路図プレビューは RTL に対して Yosys を実行するため、信頼されたフォルダーが必要です。このフォルダーは信頼されていません。開いたネットリストは引き続きプレビューできますが、信頼するまで RTL はエラボレーションされません。",

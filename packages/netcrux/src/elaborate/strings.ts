@@ -77,6 +77,11 @@ export function invalidRequestMessage(error: ScriptError): string {
         'Yosys cannot be given the include folder {0}: it holds white space, a double quote, a semicolon or a line break.',
         error.value,
       );
+    case 'include-link':
+      return vscode.l10n.t(
+        'A temporary link to the include folder {0} could not be made, and Yosys cannot be given a folder holding white space.',
+        error.value,
+      );
     case 'top':
       return vscode.l10n.t('{0} is not a module name Yosys can be given.', error.value);
   }
