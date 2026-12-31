@@ -18,6 +18,20 @@ import { WaveformTerminalTargets } from './links/terminal-targets';
 import { registerWaveformTerminalLinks } from './links/terminal-links';
 import { StemsDialogTargets, runGenerateRtlStems } from './webview/stems-host';
 import { vscodeStemsHostFs } from './webview/stems-host-vscode';
+import { createViewerService, registerViewerApiCommands } from './api/register';
+import type { WaveCruxViewerApi } from './api/types';
+
+/**
+ * What `activate()` returns, so `vscode.extensions.getExtension(...).exports`.
+ *
+ * The EDACrux window contract (`CruxWindowApi`), which the other EDACrux
+ * extensions read to elect one window host, plus `viewer`: the public API
+ * other extensions use to drive the viewer (`api/types.ts`, and the README's
+ * "For extension authors").
+ */
+export type WaveCruxExports = hostCore.window.CruxWindowApi & {
+  readonly viewer: WaveCruxViewerApi<vscode.Uri>;
+};
 
 /**
  * WaveCrux — webview surface for VCD/FST waveforms.
@@ -203,7 +217,7 @@ function watchForTextVcd(context: vscode.ExtensionContext, log: (line: string) =
   }
 }
 
-export function activate(context: vscode.ExtensionContext): hostCore.window.CruxWindowApi {
+export function activate(context: vscode.ExtensionContext): WaveCruxExports {
   const channel = vscode.window.createOutputChannel('WaveCrux');
   context.subscriptions.push(channel);
   const sink = createSink(channel);
@@ -273,6 +287,12 @@ export function activate(context: vscode.ExtensionContext): hostCore.window.Crux
   // The waveform tabs `EDACrux: Generate RTL Stems` can open the dialog in.
   const stemsTargets = new StemsDialogTargets();
 
+  // The public viewer API: other extensions drive the waveform tabs through
+  // `exports.viewer` and the `wavecrux.*` API commands. See `api/`.
+  const viewerService = createViewerService();
+  const viewer = viewerService.api();
+  context.subscriptions.push(registerViewerApiCommands(viewer), { dispose: () => viewerService.dispose() });
+
   context.subscriptions.push(
     WaveformEditorProvider.register({
       extensionUri: context.extensionUri,
@@ -285,6 +305,7 @@ export function activate(context: vscode.ExtensionContext): hostCore.window.Crux
       adoptHighlightTarget,
       adoptLinkPanel: (documentUri, panel) => linkPanels.adopt(waveformPanelKey(documentUri.fsPath), panel),
       adoptTerminalTarget: (target) => terminalTargets.adopt(target),
+      adoptViewerTab: (tab) => viewerService.adopt(tab),
       // The window's cross-probe state, for the app's Cross-Probe dock tab.
       // Read per panel rather than captured: WaveCrux is deliberately last
       // in the host order, so in a multi-extension window this resolves
@@ -375,7 +396,9 @@ export function activate(context: vscode.ExtensionContext): hostCore.window.Crux
     }
   }
 
-  return membership.api;
+  // A copy of the window contract's members (plain closures, `window/join.ts`)
+  // with `viewer` beside them, so the election reads exactly what it did.
+  return { ...membership.api, viewer };
 }
 
 /**

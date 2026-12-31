@@ -199,6 +199,110 @@ contrast (for a projector or a screen recording, say) in
 
 Send and Highlight take the identifier under your cursor to a running Crux app: one connected app is sent to directly, several are offered in a quick pick.
 
+Six more commands (`wavecrux.openDocument` and the rest) are for other extensions and are hidden from the Command Palette: see [For extension authors](#for-extension-authors).
+
+## For extension authors
+
+Another extension can drive the WaveCrux viewer: open a waveform, add signals,
+move the cursor, read values, and hear what the user selects. The API is the
+extension's exports and six commands. Version 1; it only grows (a field or a
+method is added, never removed or changed in meaning), so test for an
+operation with `typeof viewer.<name> === 'function'`.
+
+```ts
+const wavecrux = vscode.extensions.getExtension('ferrite-engineering.wavecrux');
+const viewer = (await wavecrux?.activate())?.viewer;
+if (viewer !== undefined) {
+  const opened = await viewer.openDocument({ uri: vscode.Uri.file('/work/run/dump.vcd') });
+  if (opened.outcome === 'loaded') {
+    await viewer.addSignals({ paths: ['top.u_core.pc'] });
+    await viewer.setCursor({ time: '1500ns' });
+    const read = await viewer.getValuesAtCursor({ paths: ['top.u_core.pc'] });
+    if (read.outcome === 'answered') console.log(read.values['top.u_core.pc']);
+  }
+  context.subscriptions.push(
+    viewer.onDidChangeSelection((event) => console.log(event.uri.toString(), event.elements)),
+  );
+}
+```
+
+The same calls are commands: `await vscode.commands.executeCommand('wavecrux.addSignals', { paths: ['top.u_core.pc'] })`
+returns what `viewer.addSignals` returns. Use the exports to receive events;
+use the commands to call from another extension host as well (an extension on
+your machine driving a Remote SSH window), since VS Code routes a command
+between hosts and the exports reach only the host WaveCrux runs in (beside
+the workspace, so on the remote machine in a Remote SSH window).
+
+Rules every call follows:
+
+- **It never throws.** It answers with an `outcome`. A bad argument is
+  `invalid-argument` with a `detail` saying why.
+- **Which waveform:** pass `uri` (a `Uri`, a URI string or an absolute path),
+  or leave it out to act on the waveform used last (the last active tab, or
+  before any was active the last one opened). A `uri` that names no open
+  waveform is `no-document`. Only `openDocument` opens a file.
+- **It waits for the waveform** to finish opening first (`load-failed` when
+  its tab shows why it could not, `not-answered` when it took too long).
+- **At most 256 paths** per call. Names are full, dot separated
+  (`top.u_core.pc`).
+
+| Export | Command | What it does | Desktop WCP equivalent |
+|---|---|---|---|
+| `openDocument({ uri, preserveFocus? })` | `wavecrux.openDocument` | Opens the file in the WaveCrux editor (its tab comes forward when open) and answers `loaded`, `load-failed` or `not-answered`. Focus stays where it is unless `preserveFocus: false`. | `load` |
+| `getOpenDocuments()` | `wavecrux.getOpenDocuments` | `{ documents, lastActiveDocument }`. | `wavecrux.getState` (`tabs`) |
+| `addSignals({ uri?, paths, scope? })` | `wavecrux.addSignals` | Adds each signal, selects it and brings it into view; per path `shown`, `not-found` or `not-answered`. With `scope: true` each path is a scope and every variable beneath it, at any depth, is added. | `add_items`, `focus_item` |
+| `setCursor({ uri?, time, signal? })` | `wavecrux.setCursor` | Moves the primary cursor: `placed`, `placed-elsewhere` (with the viewer's reason), `needs-signal`, `signal-not-found` or `not-answered`. | `set_cursor` |
+| `getValuesAtCursor({ uri?, paths })` | `wavecrux.getValuesAtCursor` | `answered`, with `values` (formatted as the viewer shows them) for the paths that have one, and `cursorLabel`. | `wavecrux.getValueAt` |
+| `getViewerState({ uri? })` | `wavecrux.getViewerState` | `{ uri, fileName, format, loaded, selectedSignal?, cursor? }`, or `undefined` for no waveform. | `wavecrux.getState` |
+| `onDidChangeSelection(listener)` | | The user selected in a waveform tab: `{ uri, elements, source: 'viewer' }` (`elements` empty when cleared). | |
+| `onDidMoveCursor(listener)` | | The user moved the primary cursor: `{ uri, time, source: 'viewer' }`. | |
+| `onDidOpenDocument(listener)`, `onDidCloseDocument(listener)` | | A waveform finished opening, or its tab closed: `{ uri }`. | |
+
+Details that matter:
+
+- **Exact names.** For a `.vcd` the extension reads the dump's own names, so
+  a name the dump does not hold is `not-found` and `exact` is `true` on every
+  result. For `.fst`, `.ghw` and `.lxt` the viewer resolves the name: it tries
+  the exact name first and then a signal with the same last segment (so a
+  netlist name finds a testbench-rooted signal), and `exact` is `false` to
+  say so. A scope is matched by its exact name.
+- **The cursor moves through a signal**, because the viewer places a cursor
+  only through one: `signal` if you give it (it is added and selected too),
+  otherwise the signal selected in that tab, otherwise `needs-signal`.
+- **Times** use the `wavecrux://` link grammar: whole ticks of the dump's
+  timescale (`50000`) or a number with fs, ps, ns, us, µs, ms or s (`50ns`,
+  `1.5us`). `onDidMoveCursor` reports ticks, which `setCursor` takes back.
+- **Events report the user**, in the tab, while the viewer's **Broadcast
+  selection automatically** setting is on (the default). A change your own
+  call made is reported by that call's result, not by an event; a marker
+  placement is not a selection.
+- **Not in version 1:** removing a signal, the second cursor, a cursor
+  without a signal, saving or loading the viewer's state, values at a time
+  other than the cursor, and events for signals added or removed. Each needs
+  a new request the viewer does not answer yet.
+
+### From VaporView's API
+
+Extensions written against VaporView's API map onto this one as follows.
+WaveCrux does not register VaporView's `waveformViewer.*` commands: VS Code
+allows one registration per command id, so two viewers cannot both answer
+them.
+
+| VaporView | WaveCrux | Notes |
+|---|---|---|
+| `vaporview.openFile { uri }` | `wavecrux.openDocument { uri }` | `loadAll` and `maxSignals` are not taken; add a scope with `wavecrux.addSignals` |
+| `waveformViewer.addVariable { instancePath }` | `wavecrux.addSignals { paths: [instancePath] }` | the signal is also selected |
+| `waveformViewer.addVariable { scopePath, name }` | `wavecrux.addSignals { paths: [scopePath + '.' + name] }` | |
+| `waveformViewer.addVariable { instancePath, recursive: true }` on a scope | `wavecrux.addSignals { paths: [instancePath], scope: true }` | always recursive |
+| `waveformViewer.revealVariableInNetlistView` | `wavecrux.addSignals` | brings the signal into view and selects it, adding it if it is not shown |
+| `waveformViewer.setMarker { time, units }` | `wavecrux.setCursor { time: time + units }` | the main marker only |
+| `waveformViewer.getOpenDocuments` | `wavecrux.getOpenDocuments` | same shape |
+| `waveformViewer.getViewerState` | `wavecrux.getViewerState` | file, loaded, selected signal and cursor; no list of displayed signals |
+| `waveformViewer.getValuesAtTime { instancePaths }` | `wavecrux.getValuesAtCursor { paths }` | at the cursor only; one value per path |
+| `onDidSelectSignal` | `viewer.onDidChangeSelection` | the user's selections |
+| `onDidSetMarker` | `viewer.onDidMoveCursor` | the user's cursor moves, in ticks |
+| `waveformViewer.removeVariable`, `loadViewerState`, `addSignalValueLink`, the alt marker, `netlistId`, `msb`/`lsb`, `onDidAddVariable`, `onDidRemoveVariable` | none | not in version 1 |
+
 ## What this extension does not do — stated plainly
 
 - **FSDB is refused, with an explanation.** `.fsdb` requires Synopsys libraries

@@ -49,8 +49,10 @@ import { WebviewHighlightTarget } from '../webview/highlight-bridge';
 import { designPathOf, parseWebviewSelection, selectedSignalOf } from '../webview/selection-navigation';
 import { WebviewCrossProbeBridge } from '../webview/cross-probe';
 import { StemsHostBridge, stemsOpenDialogFrame, type StemsDialogTarget, type StemsHostFs } from '../webview/stems-host';
-import { WaveformLoadWatch, type WaveformLinkPanel } from '../links/waveform-panels';
+import { WaveformLoadWatch, openArtifactAckHonored, type WaveformLinkPanel } from '../links/waveform-panels';
 import { WaveformTerminalTab, type WaveformTerminalHandle, type WaveformTerminalTarget } from '../links/terminal-targets';
+import type { ViewerTab, ViewerTabHandle } from '../api/viewer-service';
+import type { WebviewSelection } from '../webview/selection-navigation';
 
 /** How long to wait for the app's first frame before posting anyway. */
 export const FIRST_FRAME_WAIT_MS = 30_000;
@@ -106,6 +108,13 @@ export interface WaveformEditorDependencies {
    * without it.
    */
   readonly adoptTerminalTarget?: (target: WaveformTerminalTarget) => WaveformTerminalHandle;
+  /**
+   * Register this tab with the public viewer API (`api/viewer-service.ts`):
+   * the calls other extensions make act on it, and its selections, cursor
+   * moves, open and close become the API's events. Optional so the provider
+   * stays testable without it.
+   */
+  readonly adoptViewerTab?: (tab: ViewerTab<vscode.Uri>) => ViewerTabHandle;
   /**
    * A signal the user selected **in the waveform**, as its design path.
    *
@@ -264,14 +273,32 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       this.deps.sink.append(`   ${document.displayName}: ${notice.logLine}`);
       // A link to this file is told at once that nothing will load, rather
       // than waiting out its timeout for an answer no app will send.
+      const refused = new WaveformLoadWatch();
+      refused.markFailed();
+      const unavailable = { request: () => Promise.resolve({ outcome: 'unavailable' } as const) };
       if (this.deps.adoptLinkPanel !== undefined) {
-        const refused = new WaveformLoadWatch();
-        refused.markFailed();
-        const release = this.deps.adoptLinkPanel(document.uri, {
-          highlights: { request: () => Promise.resolve({ outcome: 'unavailable' }) },
-          load: refused,
-        });
+        const release = this.deps.adoptLinkPanel(document.uri, { highlights: unavailable, load: refused });
         panel.onDidDispose(() => release());
+      }
+      // The API lists this tab too, and answers a call on it `load-failed`.
+      const viewerTab = this.deps.adoptViewerTab?.({
+        uri: document.uri,
+        fileName: document.displayName,
+        formatToken: document.format?.token,
+        highlights: unavailable,
+        load: refused,
+        values: { valuesAt: () => Promise.resolve({ values: new Map<string, string>() }) },
+        hierarchy: () => Promise.resolve(undefined),
+        selectedSignal: () => undefined,
+        noteSelected: () => undefined,
+      });
+      if (viewerTab !== undefined) {
+        viewerTab.loaded(false);
+        if (panel.active) viewerTab.activate();
+        panel.onDidChangeViewState((event) => {
+          if (event.webviewPanel.active) viewerTab.activate();
+        });
+        panel.onDidDispose(() => viewerTab.release());
       }
       return;
     }
@@ -313,9 +340,30 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       reveal: () => panel.reveal(undefined, false),
     });
     const terminal = this.deps.adoptTerminalTarget?.(terminalTab.target);
-    if (panel.active) terminal?.activate();
+
+    // The public viewer API acts on this tab through the same three objects
+    // (highlights, values, load) and shares the terminal tab's names and
+    // selected signal, so the two never disagree about either.
+    const viewerTab = this.deps.adoptViewerTab?.({
+      uri: document.uri,
+      fileName: document.displayName,
+      formatToken: document.format?.token,
+      highlights,
+      load,
+      values,
+      hierarchy: terminalTab.target.hierarchy,
+      selectedSignal: terminalTab.target.selectedSignal,
+      noteSelected: terminalTab.target.noteSelected,
+    });
+    if (panel.active) {
+      terminal?.activate();
+      viewerTab?.activate();
+    }
     panel.onDidChangeViewState((event) => {
-      if (event.webviewPanel.active) terminal?.activate();
+      if (event.webviewPanel.active) {
+        terminal?.activate();
+        viewerTab?.activate();
+      }
     });
 
     // The Cross-Probe dock tab's state. Constructed here, before the message
@@ -363,7 +411,7 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
         // claimed frame, because the standing value query answers on every
         // cursor move and a line per answer would bury the output channel.
         onCxpEnvelope: (envelope) =>
-          load.accept(envelope) ||
+          acceptOpenAck(envelope, load, viewerTab) ||
           values.accept(envelope) ||
           highlights.accept(envelope) ||
           crossProbeBridge.accept(envelope) ||
@@ -371,7 +419,12 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
           // Read at message time, not at resolve time: a tab the user drags
           // into another group keeps working, because `panel.viewColumn`
           // tracks the move.
-          this.acceptSelection(envelope, panel.viewColumn, (signal) => terminalTab.selectionChanged(signal)),
+          this.acceptSelection(envelope, panel.viewColumn, (selection) => {
+            // The API's events and the terminal's selected signal both come
+            // from the one announcement.
+            viewerTab?.selectionChanged(selection);
+            terminalTab.selectionChanged(selectedSignalOf(selection));
+          }),
         onDiagnostic: (diagnostic) => {
           if (diagnostic.kind === 'first-frame') firstFrame.resolve();
         },
@@ -391,6 +444,7 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       load.close();
       releaseLinkPanel?.();
       terminal?.release();
+      viewerTab?.release();
       // Releases the window-level cross-probe subscription, so a closed tab
       // stops costing a snapshot push on every peer change for the rest of
       // the session.
@@ -536,11 +590,11 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
   private acceptSelection(
     envelope: unknown,
     panelColumn: number | undefined,
-    onSelectedSignal: (signal: { readonly kind: string; readonly path: string } | undefined) => void,
+    onSelection: (selection: WebviewSelection) => void,
   ): boolean {
     const selection = parseWebviewSelection(envelope);
     if (selection === undefined) return false;
-    onSelectedSignal(selectedSignalOf(selection));
+    onSelection(selection);
     const designPath = designPathOf(selection);
     if (designPath !== undefined) this.deps.onWaveformSelection?.(designPath, panelColumn);
     return true;
@@ -632,6 +686,22 @@ export function noticeFor(
     ),
     logLine: 'too large — refused',
   };
+}
+
+/**
+ * Claim the app's answer to a delivered waveform for the panel's load watch,
+ * and tell the viewer API whether it opened. Returns whether it was one.
+ */
+export function acceptOpenAck(
+  envelope: unknown,
+  load: Pick<WaveformLoadWatch, 'accept'>,
+  viewerTab: Pick<ViewerTabHandle, 'loaded'> | undefined,
+): boolean {
+  const honored = openArtifactAckHonored(envelope);
+  if (honored === undefined) return false;
+  load.accept(envelope);
+  viewerTab?.loaded(honored);
+  return true;
 }
 
 interface Deferred {

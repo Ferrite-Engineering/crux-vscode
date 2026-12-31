@@ -1158,6 +1158,39 @@ Cursor (`cursor://`) documents the same handler; its 3.14.7 release logged such
 links as handled without activating the extension when the Agents window was
 in front (Cursor forum, August 2026, fix announced for the next stable).
 
+## 6k. The viewer API for other extensions (WaveCrux)
+
+Other extensions drive the WaveCrux viewer through `exports.viewer` and six
+`wavecrux.*` commands (the user-facing description is the WaveCrux README's
+"For extension authors"). Code: `packages/wavecrux/src/api/`.
+
+- `types.ts`: the public shapes, version 1, additive only. Every result is an
+  outcome and plain data with `Uri`, so a command's result crosses extension
+  hosts; nothing throws.
+- `viewer-service.ts`: one implementation behind both front doors. Each
+  waveform tab is adopted by `waveform-editor.ts` with the objects it already
+  has (`WebviewHighlightTarget`, `WebviewValueSource`, `WaveformLoadWatch`, the
+  terminal tab's hierarchy and selected signal), so the API asks the app
+  nothing new: `addSignals` and `setCursor` are `request_highlight`,
+  `getValuesAtCursor` is the value query, `openDocument` is `vscode.openWith`
+  and the `request_open_artifact_ack`. Which tab: the `uri` given, else the last
+  active (the terminal links' rule). For a `.vcd` a name the header lacks is
+  answered `not-found` here, never handed to the app's leaf match; for other
+  formats the result says `exact: false`. Events come from the app's
+  `notify_selection` (user selections and debounced cursor moves; the cursor is
+  `wavecrux.cursor_time_fs`, which carries whole ticks), deduplicated, and a
+  marker announcement is neither.
+- `register.ts`: the `vscode` wiring; the commands are contributed in
+  `package.json` (activation on first call) and hidden from the palette.
+- `extension.ts` returns `{ ...membership.api, viewer }`: the window contract's
+  members are plain closures (`window/join.ts`), so the election reads exactly
+  what it read before.
+- Not in version 1, because the bridge has no frame for them: remove a signal,
+  the second cursor, a cursor with no signal, saved state, values at another
+  time, add and remove events. No `waveformViewer.*` id is registered (one
+  registration per id in VS Code; a shared viewer-neutral API is an agreement
+  with VaporView's author).
+
 ## 7. Telemetry
 
 **`form_factor` is `vscode`** for every event this pack sends

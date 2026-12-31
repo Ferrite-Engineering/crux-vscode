@@ -96,8 +96,66 @@
         "command": "edacrux.highlightSelectionInPeer",
         "title": "%crux.command.highlightSelectionInPeer.title%",
         "category": "%crux.command.category%"
+      },
+      {
+        "command": "wavecrux.openDocument",
+        "title": "%crux.command.wavecrux.api.openDocument.title%",
+        "category": "%crux.command.category%"
+      },
+      {
+        "command": "wavecrux.getOpenDocuments",
+        "title": "%crux.command.wavecrux.api.getOpenDocuments.title%",
+        "category": "%crux.command.category%"
+      },
+      {
+        "command": "wavecrux.addSignals",
+        "title": "%crux.command.wavecrux.api.addSignals.title%",
+        "category": "%crux.command.category%"
+      },
+      {
+        "command": "wavecrux.setCursor",
+        "title": "%crux.command.wavecrux.api.setCursor.title%",
+        "category": "%crux.command.category%"
+      },
+      {
+        "command": "wavecrux.getValuesAtCursor",
+        "title": "%crux.command.wavecrux.api.getValuesAtCursor.title%",
+        "category": "%crux.command.category%"
+      },
+      {
+        "command": "wavecrux.getViewerState",
+        "title": "%crux.command.wavecrux.api.getViewerState.title%",
+        "category": "%crux.command.category%"
       }
     ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "wavecrux.openDocument",
+          "when": "false"
+        },
+        {
+          "command": "wavecrux.getOpenDocuments",
+          "when": "false"
+        },
+        {
+          "command": "wavecrux.addSignals",
+          "when": "false"
+        },
+        {
+          "command": "wavecrux.setCursor",
+          "when": "false"
+        },
+        {
+          "command": "wavecrux.getValuesAtCursor",
+          "when": "false"
+        },
+        {
+          "command": "wavecrux.getViewerState",
+          "when": "false"
+        }
+      ]
+    },
     "languages": [
       {
         "id": "verilog",

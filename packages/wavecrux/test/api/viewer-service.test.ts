@@ -1,0 +1,578 @@
+/**
+ * The viewer API's behaviour, against fake waveform tabs whose app answers
+ * are scripted.
+ *
+ * The expected outcomes come from the app's side of the bridge, not from the
+ * code under test: a `request_highlight_ack` with `honored: true` means the
+ * element is shown and selected, `honored: false` means the app looked and
+ * it is not there (CXP specification §9.5); a time the app could not place
+ * comes back as the reason on an otherwise honoured ack (`_applyTimeMetadata`
+ * in the WaveCrux app's `cxp_inbound_handlers.dart`).
+ */
+import { describe, expect, it } from 'vitest';
+import type { annotate } from '@crux-vscode/host-core';
+import {
+  WaveCruxViewerService,
+  addOutcomeOf,
+  cursorOutcomeOf,
+  cursorTicksOf,
+  type ViewerTab,
+} from '../../src/api/viewer-service';
+import { WAVECRUX_API_MAX_PATHS, WAVECRUX_VIEWER_API_VERSION, type ViewerElement } from '../../src/api/types';
+import type { WebviewHighlightAnswer, WebviewHighlightRequest } from '../../src/webview/highlight-bridge';
+import type { HierarchyEntry, HierarchyLookup } from '../../src/links/sim-text';
+import type { WaveformLoadState } from '../../src/links/waveform-panels';
+import type { WebviewSelection } from '../../src/webview/selection-navigation';
+
+interface FakeUri {
+  readonly scheme: string;
+  readonly path: string;
+}
+
+const uriOf = (path: string): FakeUri => ({ scheme: 'file', path });
+
+function lookup(names: Record<string, HierarchyEntry>): HierarchyLookup {
+  return { entry: (path) => names[path] };
+}
+
+interface FakeTab {
+  readonly tab: ViewerTab<FakeUri>;
+  readonly requests: WebviewHighlightRequest[];
+  readonly valueQueries: (readonly string[])[];
+  answers: WebviewHighlightAnswer[];
+  loadState: WaveformLoadState;
+  snapshot: annotate.SignalValueSnapshot;
+  selected: ViewerElement | undefined;
+}
+
+function fakeTab(
+  path: string,
+  options: { format?: string; hierarchy?: HierarchyLookup } = {},
+): FakeTab {
+  const state: FakeTab = {
+    requests: [],
+    valueQueries: [],
+    answers: [],
+    loadState: 'loaded',
+    snapshot: { values: new Map() },
+    selected: undefined,
+    tab: undefined as unknown as ViewerTab<FakeUri>,
+  };
+  (state as { tab: ViewerTab<FakeUri> }).tab = {
+    uri: uriOf(path),
+    fileName: path.split('/').pop() ?? path,
+    formatToken: options.format ?? 'fst',
+    highlights: {
+      request: (request) => {
+        state.requests.push(request);
+        return Promise.resolve(state.answers.shift() ?? { outcome: 'timeout' });
+      },
+    },
+    load: { wait: () => Promise.resolve(state.loadState) },
+    values: {
+      valuesAt: (paths) => {
+        state.valueQueries.push(paths);
+        return Promise.resolve(state.snapshot);
+      },
+    },
+    hierarchy: () => Promise.resolve(options.hierarchy),
+    selectedSignal: () => state.selected,
+    noteSelected: (element) => {
+      state.selected = element;
+    },
+  };
+  return state;
+}
+
+function service(open?: (uri: FakeUri) => void): WaveCruxViewerService<FakeUri> {
+  return new WaveCruxViewerService<FakeUri>({
+    keyOf: (uri) => uri.path,
+    toUri: (reference) => {
+      if (typeof reference === 'string') return reference.startsWith('/') ? uriOf(reference) : undefined;
+      if (typeof reference === 'object' && reference !== null && typeof (reference as FakeUri).path === 'string') {
+        return reference as FakeUri;
+      }
+      return undefined;
+    },
+    open: (uri) => {
+      open?.(uri);
+      return Promise.resolve();
+    },
+    loadTimeoutMs: 20,
+  });
+}
+
+function selection(elements: ViewerElement[], cursor?: number): WebviewSelection {
+  return {
+    elements,
+    metadata: cursor === undefined ? {} : { 'wavecrux.cursor_time_fs': cursor },
+  };
+}
+
+describe('which waveform a call acts on', () => {
+  it('lists open waveforms with the one used last', () => {
+    const viewer = service();
+    const api = viewer.api();
+    expect(api.apiVersion).toBe(WAVECRUX_VIEWER_API_VERSION);
+    expect(api.getOpenDocuments()).toEqual({ documents: [], lastActiveDocument: undefined });
+    const a = viewer.adopt(fakeTab('/w/a.vcd').tab);
+    viewer.adopt(fakeTab('/w/b.fst').tab);
+    expect(api.getOpenDocuments().lastActiveDocument).toEqual(uriOf('/w/b.fst'));
+    a.activate();
+    expect(api.getOpenDocuments()).toEqual({
+      documents: [uriOf('/w/b.fst'), uriOf('/w/a.vcd')],
+      lastActiveDocument: uriOf('/w/a.vcd'),
+    });
+    a.release();
+    expect(api.getOpenDocuments().documents).toEqual([uriOf('/w/b.fst')]);
+  });
+
+  it('answers no-document for no waveform, or a uri that is not open, and invalid-argument for a relative path', async () => {
+    const viewer = service();
+    const api = viewer.api();
+    expect(await api.addSignals({ paths: ['top.a'] })).toEqual({ outcome: 'no-document' });
+    viewer.adopt(fakeTab('/w/a.fst').tab);
+    expect(await api.addSignals({ uri: '/w/other.fst', paths: ['top.a'] })).toEqual({ outcome: 'no-document' });
+    expect(await api.addSignals({ uri: 'a.fst', paths: ['top.a'] })).toMatchObject({ outcome: 'invalid-argument' });
+    expect(api.getViewerState({ uri: '/w/other.fst' })).toBeUndefined();
+  });
+
+  it('acts on the tab the uri names, not the last used one', async () => {
+    const viewer = service();
+    const a = fakeTab('/w/a.fst');
+    const b = fakeTab('/w/b.fst');
+    viewer.adopt(a.tab);
+    viewer.adopt(b.tab);
+    a.answers.push({ outcome: 'honored' });
+    await viewer.api().addSignals({ uri: '/w/a.fst', paths: ['top.x'] });
+    expect(a.requests).toHaveLength(1);
+    expect(b.requests).toHaveLength(0);
+  });
+});
+
+describe('openDocument', () => {
+  it('opens through the editor and answers when the app has opened it', async () => {
+    const opened: FakeUri[] = [];
+    const tab = fakeTab('/w/a.vcd');
+    const viewer = service((uri) => {
+      opened.push(uri);
+      // The editor adopts the tab while the open is still running.
+      viewer.adopt(tab.tab);
+    });
+    expect(await viewer.api().openDocument({ uri: '/w/a.vcd' })).toEqual({ outcome: 'loaded', uri: uriOf('/w/a.vcd') });
+    expect(opened).toEqual([uriOf('/w/a.vcd')]);
+  });
+
+  it('says load-failed when the tab shows a notice, and not-answered when no tab appears', async () => {
+    const tab = fakeTab('/w/a.fsdb');
+    tab.loadState = 'failed';
+    const viewer = service((uri) => {
+      if (uri.path === '/w/a.fsdb') viewer.adopt(tab.tab);
+    });
+    expect(await viewer.api().openDocument({ uri: '/w/a.fsdb' })).toMatchObject({ outcome: 'load-failed' });
+    expect(await viewer.api().openDocument({ uri: '/w/never.vcd' })).toEqual({
+      outcome: 'not-answered',
+      uri: uriOf('/w/never.vcd'),
+    });
+  });
+
+  it('refuses an argument that names no file, without opening anything', async () => {
+    const opened: FakeUri[] = [];
+    const api = service((uri) => opened.push(uri)).api();
+    for (const bad of [undefined, null, 'relative.vcd', 42, { uri: 'relative.vcd' }, {}]) {
+      expect(await api.openDocument(bad as never)).toMatchObject({ outcome: 'invalid-argument' });
+    }
+    expect(opened).toEqual([]);
+  });
+});
+
+describe('addSignals', () => {
+  const vcdNames = lookup({ top: 'scope', 'top.cpu': 'scope', 'top.cpu.pc': 'variable', 'top.clk': 'variable' });
+
+  it('checks a .vcd name against the dump and never lets the app match a missing one by leaf', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.vcd', { format: 'vcd', hierarchy: vcdNames });
+    viewer.adopt(tab.tab);
+    tab.answers.push({ outcome: 'honored' });
+    const result = await viewer.api().addSignals({ paths: ['top.cpu.pc', 'tb.dut.cpu.pc'] });
+    expect(result).toEqual({
+      outcome: 'done',
+      uri: uriOf('/w/a.vcd'),
+      results: [
+        { path: 'top.cpu.pc', outcome: 'shown', exact: true },
+        { path: 'tb.dut.cpu.pc', outcome: 'not-found', exact: true },
+      ],
+    });
+    expect(tab.requests).toEqual([{ element: { kind: 'signal', path: 'top.cpu.pc' }, metadata: {} }]);
+    // The app selects what it shows and does not announce it: the tab now
+    // has it as its selected signal (the next setCursor goes through it).
+    expect(tab.selected).toEqual({ kind: 'signal', path: 'top.cpu.pc' });
+  });
+
+  it('adds a scope as a scope, and refuses a scope given as a signal or a signal given as a scope', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.vcd', { format: 'vcd', hierarchy: vcdNames });
+    viewer.adopt(tab.tab);
+    tab.answers.push({ outcome: 'honored' });
+    const scoped = await viewer.api().addSignals({ paths: ['top.cpu', 'top.clk'], scope: true });
+    expect(scoped).toMatchObject({
+      results: [
+        { path: 'top.cpu', outcome: 'shown', exact: true },
+        { path: 'top.clk', outcome: 'not-found', exact: true, detail: 'not a scope' },
+      ],
+    });
+    expect(tab.requests).toEqual([{ element: { kind: 'scope', path: 'top.cpu' }, metadata: {} }]);
+    // A scope add selects nothing in the app.
+    expect(tab.selected).toBeUndefined();
+    const unscoped = await viewer.api().addSignals({ paths: ['top.cpu'] });
+    expect(unscoped).toMatchObject({ results: [{ path: 'top.cpu', outcome: 'not-found', exact: true }] });
+    expect(tab.requests).toHaveLength(1);
+  });
+
+  it('lets the app resolve where the host has no names, and says the match is not known to be exact', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst', { format: 'fst' });
+    viewer.adopt(tab.tab);
+    tab.answers.push({ outcome: 'honored' }, { outcome: 'refused', detail: 'element not found' }, { outcome: 'timeout' });
+    const result = await viewer.api().addSignals({ paths: ['top.a', 'top.b', 'top.c'] });
+    expect(result).toMatchObject({
+      outcome: 'done',
+      results: [
+        { path: 'top.a', outcome: 'shown', exact: false },
+        { path: 'top.b', outcome: 'not-found', exact: false, detail: 'element not found' },
+        { path: 'top.c', outcome: 'not-answered', exact: false },
+      ],
+    });
+  });
+
+  it('waits for the waveform and asks nothing when it did not open', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    tab.loadState = 'failed';
+    viewer.adopt(tab.tab);
+    expect(await viewer.api().addSignals({ paths: ['top.a'] })).toEqual({ outcome: 'load-failed', uri: uriOf('/w/a.fst') });
+    tab.loadState = 'timeout';
+    expect(await viewer.api().addSignals({ paths: ['top.a'] })).toEqual({ outcome: 'not-answered', uri: uriOf('/w/a.fst') });
+    expect(tab.requests).toHaveLength(0);
+  });
+
+  it('refuses arguments it does not take before asking anything', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    const api = viewer.api();
+    const tooMany = Array.from({ length: WAVECRUX_API_MAX_PATHS + 1 }, (_, i) => `top.s${i}`);
+    for (const bad of [
+      undefined,
+      'top.a',
+      { paths: 'top.a' },
+      { paths: [] },
+      { paths: [''] },
+      { paths: [7] },
+      { paths: tooMany },
+      { paths: ['top.a'], scope: 'yes' },
+    ]) {
+      expect(await api.addSignals(bad as never), JSON.stringify(bad)?.slice(0, 40)).toMatchObject({
+        outcome: 'invalid-argument',
+      });
+    }
+    expect(tab.requests).toHaveLength(0);
+  });
+});
+
+describe('setCursor', () => {
+  it('moves the cursor through the selected signal, carrying the time and its picoseconds', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    tab.selected = { kind: 'net', path: 'top.u.q' };
+    viewer.adopt(tab.tab);
+    tab.answers.push({ outcome: 'honored' });
+    expect(await viewer.api().setCursor({ time: '50ns' })).toEqual({
+      outcome: 'placed',
+      uri: uriOf('/w/a.fst'),
+      signal: 'top.u.q',
+    });
+    expect(tab.requests).toEqual([
+      { element: { kind: 'net', path: 'top.u.q' }, metadata: { 'crux.time_ps': 50_000 }, time: '50ns' },
+    ]);
+    expect(viewer.api().getViewerState()).toMatchObject({ cursor: { time: '50ns' } });
+  });
+
+  it('carries ticks as ticks, with no picoseconds', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.answers.push({ outcome: 'honored' });
+    await viewer.api().setCursor({ time: '1200', signal: 'top.clk' });
+    expect(tab.requests).toEqual([{ element: { kind: 'signal', path: 'top.clk' }, metadata: {}, time: '1200' }]);
+    expect(tab.selected).toEqual({ kind: 'signal', path: 'top.clk' });
+  });
+
+  it('says needs-signal with nothing selected and no signal given, and asks nothing', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    expect(await viewer.api().setCursor({ time: '10ns' })).toEqual({ outcome: 'needs-signal', uri: uriOf('/w/a.fst') });
+    expect(tab.requests).toHaveLength(0);
+  });
+
+  it('reports a time the app could not place with its reason, and forgets where the cursor is', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    tab.selected = { kind: 'signal', path: 'top.clk' };
+    viewer.adopt(tab.tab);
+    tab.answers.push({ outcome: 'honored' }, { outcome: 'honored', detail: 'time is past the end of the trace' });
+    await viewer.api().setCursor({ time: '10ns' });
+    expect(await viewer.api().setCursor({ time: '99s' })).toEqual({
+      outcome: 'placed-elsewhere',
+      uri: uriOf('/w/a.fst'),
+      signal: 'top.clk',
+      detail: 'time is past the end of the trace',
+    });
+    expect(viewer.api().getViewerState()?.cursor).toBeUndefined();
+  });
+
+  it('refuses a named signal a .vcd does not hold, and a refused one the app does not find', async () => {
+    const viewer = service();
+    const vcd = fakeTab('/w/a.vcd', { format: 'vcd', hierarchy: lookup({ 'top.clk': 'variable', top: 'scope' }) });
+    viewer.adopt(vcd.tab);
+    expect(await viewer.api().setCursor({ time: '5', signal: 'top' })).toMatchObject({ outcome: 'signal-not-found' });
+    expect(vcd.requests).toHaveLength(0);
+    const fst = fakeTab('/w/b.fst');
+    viewer.adopt(fst.tab);
+    fst.answers.push({ outcome: 'refused' });
+    expect(await viewer.api().setCursor({ time: '5', signal: 'top.zz' })).toEqual({
+      outcome: 'signal-not-found',
+      uri: uriOf('/w/b.fst'),
+      signal: 'top.zz',
+    });
+  });
+
+  it('refuses a time outside the link grammar before asking anything', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    tab.selected = { kind: 'signal', path: 'top.clk' };
+    viewer.adopt(tab.tab);
+    for (const time of ['5ks', '1.5', '-3ns', 'soon', '', 12]) {
+      expect(await viewer.api().setCursor({ time } as never), String(time)).toMatchObject({ outcome: 'invalid-argument' });
+    }
+    expect(await viewer.api().setCursor({ time: '5ns', signal: '' })).toMatchObject({ outcome: 'invalid-argument' });
+    expect(tab.requests).toHaveLength(0);
+  });
+});
+
+describe('getValuesAtCursor', () => {
+  it('relays the value query and returns only the paths asked for that have a value', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.snapshot = { values: new Map([['top.a', "8'h2a"], ['top.other', '1']]), cursorLabel: '1.25 us' };
+    expect(await viewer.api().getValuesAtCursor({ paths: ['top.a', 'top.missing'] })).toEqual({
+      outcome: 'answered',
+      uri: uriOf('/w/a.fst'),
+      values: { 'top.a': "8'h2a" },
+      cursorLabel: '1.25 us',
+    });
+    expect(tab.valueQueries).toEqual([['top.a', 'top.missing']]);
+  });
+
+  it('keeps a signal called __proto__ as an ordinary value', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.snapshot = { values: new Map([['__proto__', '1']]) };
+    const result = await viewer.api().getValuesAtCursor({ paths: ['__proto__'] });
+    expect(result.outcome).toBe('answered');
+    const values = (result as { values: Record<string, string> }).values;
+    expect(Object.keys(values)).toEqual(['__proto__']);
+    expect(Object.getPrototypeOf(values)).toBe(Object.prototype);
+  });
+
+  it('refuses bad paths and asks nothing', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    expect(await viewer.api().getValuesAtCursor({ paths: [] })).toMatchObject({ outcome: 'invalid-argument' });
+    expect(tab.valueQueries).toHaveLength(0);
+  });
+});
+
+describe('events', () => {
+  it('reports a viewer selection once, and a cursor move only when the cursor moved', () => {
+    const viewer = service();
+    const handle = viewer.adopt(fakeTab('/w/a.fst').tab);
+    const selections: unknown[] = [];
+    const cursors: unknown[] = [];
+    viewer.api().onDidChangeSelection((event) => selections.push(event));
+    viewer.api().onDidMoveCursor((event) => cursors.push(event));
+
+    handle.selectionChanged(selection([{ kind: 'signal', path: 'top.a' }], 100));
+    handle.selectionChanged(selection([{ kind: 'signal', path: 'top.a' }], 250));
+    handle.selectionChanged(selection([{ kind: 'signal', path: 'top.a' }], 250));
+    handle.selectionChanged(selection([], undefined));
+
+    expect(selections).toEqual([
+      { uri: uriOf('/w/a.fst'), elements: [{ kind: 'signal', path: 'top.a' }], source: 'viewer' },
+      { uri: uriOf('/w/a.fst'), elements: [], source: 'viewer' },
+    ]);
+    expect(cursors).toEqual([
+      { uri: uriOf('/w/a.fst'), time: '100', source: 'viewer' },
+      { uri: uriOf('/w/a.fst'), time: '250', source: 'viewer' },
+    ]);
+    expect(viewer.api().getViewerState()).toMatchObject({ cursor: { time: '250' } });
+  });
+
+  it('does not report a marker placement as a selection or a cursor move', () => {
+    const viewer = service();
+    const handle = viewer.adopt(fakeTab('/w/a.fst').tab);
+    const events: unknown[] = [];
+    viewer.api().onDidChangeSelection((event) => events.push(event));
+    viewer.api().onDidMoveCursor((event) => events.push(event));
+    handle.selectionChanged(selection([{ kind: 'marker', path: 'a' }], 9000));
+    expect(events).toEqual([]);
+  });
+
+  it('does not report a selection this API made, and reports the user returning to the previous one', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    const handle = viewer.adopt(tab.tab);
+    const selections: { elements: readonly ViewerElement[] }[] = [];
+    viewer.api().onDidChangeSelection((event) => selections.push(event));
+    handle.selectionChanged(selection([{ kind: 'signal', path: 'top.a' }]));
+    tab.answers.push({ outcome: 'honored' });
+    await viewer.api().addSignals({ paths: ['top.b'] });
+    // A cursor broadcast carries the selection the app holds: top.b, which is
+    // ours, so nothing new.
+    handle.selectionChanged(selection([{ kind: 'signal', path: 'top.b' }], 40));
+    handle.selectionChanged(selection([{ kind: 'signal', path: 'top.a' }], 40));
+    expect(selections.map((event) => event.elements[0]?.path)).toEqual(['top.a', 'top.a']);
+  });
+
+  it('reports an open once per tab and a close only for a tab that opened', () => {
+    const viewer = service();
+    const opens: unknown[] = [];
+    const closes: unknown[] = [];
+    viewer.api().onDidOpenDocument((event) => opens.push(event));
+    viewer.api().onDidCloseDocument((event) => closes.push(event));
+    const loaded = viewer.adopt(fakeTab('/w/a.fst').tab);
+    const refused = viewer.adopt(fakeTab('/w/b.fsdb').tab);
+    loaded.loaded(true);
+    // A context release reloads and the app answers again.
+    loaded.loaded(true);
+    refused.loaded(false);
+    loaded.release();
+    refused.release();
+    loaded.release();
+    expect(opens).toEqual([{ uri: uriOf('/w/a.fst') }]);
+    expect(closes).toEqual([{ uri: uriOf('/w/a.fst') }]);
+  });
+
+  it('keeps one throwing listener from stopping the others, ignores a non-function, and stops on dispose', () => {
+    const viewer = service();
+    const handle = viewer.adopt(fakeTab('/w/a.fst').tab);
+    const heard: string[] = [];
+    viewer.api().onDidChangeSelection(() => {
+      throw new Error('caller bug');
+    });
+    const subscription = viewer.api().onDidChangeSelection((event) => heard.push(event.elements[0]?.path ?? ''));
+    expect(() => viewer.api().onDidChangeSelection(42 as never).dispose()).not.toThrow();
+    handle.selectionChanged(selection([{ kind: 'signal', path: 'top.a' }]));
+    subscription.dispose();
+    handle.selectionChanged(selection([{ kind: 'signal', path: 'top.b' }]));
+    expect(heard).toEqual(['top.a']);
+  });
+});
+
+describe('getViewerState', () => {
+  it('reports what the host knows about the tab', () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.vcd', { format: 'vcd' });
+    tab.selected = { kind: 'signal', path: 'top.a' };
+    const handle = viewer.adopt(tab.tab);
+    expect(viewer.api().getViewerState()).toEqual({
+      uri: uriOf('/w/a.vcd'),
+      fileName: 'a.vcd',
+      format: 'vcd',
+      loaded: false,
+      selectedSignal: { kind: 'signal', path: 'top.a' },
+    });
+    handle.loaded(true);
+    expect(viewer.api().getViewerState({ uri: '/w/a.vcd' })?.loaded).toBe(true);
+  });
+});
+
+describe('cursorTicksOf', () => {
+  it('reads whole non-negative ticks from a selection that is not a marker', () => {
+    expect(cursorTicksOf(selection([{ kind: 'signal', path: 'a' }], 0))).toBe('0');
+    expect(cursorTicksOf(selection([{ kind: 'signal', path: 'a' }], 1200))).toBe('1200');
+    expect(cursorTicksOf(selection([{ kind: 'signal', path: 'a' }], -1))).toBeUndefined();
+    expect(cursorTicksOf(selection([{ kind: 'signal', path: 'a' }], 1.5))).toBeUndefined();
+    expect(cursorTicksOf(selection([{ kind: 'marker', path: 'a' }], 1200))).toBeUndefined();
+    expect(cursorTicksOf({ elements: [], metadata: { 'wavecrux.cursor_time_fs': '1200' } })).toBeUndefined();
+  });
+});
+
+/**
+ * Rule 8: the two functions that turn an app answer into an outcome are
+ * decision code. The oracle is the table below, from §9.5 and the app's
+ * `_applyTimeMetadata` (see the file header), and each deliberately broken
+ * mapper must disagree with it somewhere.
+ */
+describe('mutation proof: answer to outcome', () => {
+  const answers: WebviewHighlightAnswer[] = [
+    { outcome: 'honored' },
+    { outcome: 'honored', detail: 'time is past the end of the trace' },
+    { outcome: 'refused' },
+    { outcome: 'refused', detail: 'element not found' },
+    { outcome: 'error', detail: 'malformed' },
+    { outcome: 'timeout' },
+    { outcome: 'unavailable' },
+  ];
+  const addOracle = ['shown', 'shown', 'not-found', 'not-found', 'not-answered', 'not-answered', 'not-answered'];
+  const cursorOracle = [
+    'placed',
+    'placed-elsewhere',
+    'signal-not-found',
+    'signal-not-found',
+    'not-answered',
+    'not-answered',
+    'not-answered',
+  ];
+
+  const disagreements = (mapper: (answer: WebviewHighlightAnswer) => string, oracle: string[]): number =>
+    answers.filter((answer, index) => mapper(answer) !== oracle[index]).length;
+
+  it('the shipped mappers agree with the oracle', () => {
+    expect(disagreements(addOutcomeOf, addOracle)).toBe(0);
+    expect(disagreements(cursorOutcomeOf, cursorOracle)).toBe(0);
+  });
+
+  it('every broken add mapper is caught', () => {
+    const mutants: ((answer: WebviewHighlightAnswer) => string)[] = [
+      // A refusal read as success.
+      (answer) => (answer.outcome === 'honored' || answer.outcome === 'refused' ? 'shown' : 'not-answered'),
+      // Silence read as "not in the waveform".
+      (answer) => (answer.outcome === 'honored' ? 'shown' : 'not-found'),
+      // An app error read as success.
+      (answer) => (answer.outcome === 'refused' ? 'not-found' : answer.outcome === 'timeout' ? 'not-answered' : 'shown'),
+    ];
+    for (const mutant of mutants) expect(disagreements(mutant, addOracle)).toBeGreaterThan(0);
+  });
+
+  it('every broken cursor mapper is caught', () => {
+    const mutants: ((answer: WebviewHighlightAnswer) => string)[] = [
+      // The app's reason ignored: a time it could not place reads as placed.
+      (answer) => (answer.outcome === 'honored' ? 'placed' : answer.outcome === 'refused' ? 'signal-not-found' : 'not-answered'),
+      // Any reason, even on a refusal, read as placed elsewhere.
+      (answer) =>
+        'detail' in answer && answer.detail !== undefined
+          ? 'placed-elsewhere'
+          : answer.outcome === 'honored'
+            ? 'placed'
+            : 'not-answered',
+      // A timeout read as placed.
+      (answer) => (answer.outcome === 'refused' ? 'signal-not-found' : answer.outcome === 'honored' && answer.detail !== undefined ? 'placed-elsewhere' : 'placed'),
+    ];
+    for (const mutant of mutants) expect(disagreements(mutant, cursorOracle)).toBeGreaterThan(0);
+  });
+});

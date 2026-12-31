@@ -37,6 +37,17 @@ const defaultSchedule: Schedule = (run, delayMs) => {
   };
 };
 
+/**
+ * Whether [envelope] is the app's answer to a delivered waveform, and if so
+ * whether it opened it; `undefined` when it is some other frame.
+ */
+export function openArtifactAckHonored(envelope: unknown): boolean | undefined {
+  if (typeof envelope !== 'object' || envelope === null) return undefined;
+  const { kind, payload } = envelope as { kind?: unknown; payload?: unknown };
+  if (kind !== OPEN_ARTIFACT_ACK_KIND) return undefined;
+  return typeof payload === 'object' && payload !== null && (payload as { honored?: unknown }).honored === true;
+}
+
 /** Hears the app say that the waveform it was handed is open, or is not. */
 export class WaveformLoadWatch {
   private state: 'pending' | 'loaded' | 'failed' | 'gone' = 'pending';
@@ -61,11 +72,8 @@ export class WaveformLoadWatch {
 
   /** Claims the app's acknowledgement of a delivered waveform. Returns whether it was one. */
   accept(envelope: unknown): boolean {
-    if (typeof envelope !== 'object' || envelope === null) return false;
-    const { kind, payload } = envelope as { kind?: unknown; payload?: unknown };
-    if (kind !== OPEN_ARTIFACT_ACK_KIND) return false;
-    const honored =
-      typeof payload === 'object' && payload !== null && (payload as { honored?: unknown }).honored === true;
+    const honored = openArtifactAckHonored(envelope);
+    if (honored === undefined) return false;
     this.settle(honored ? 'loaded' : 'failed');
     return true;
   }
