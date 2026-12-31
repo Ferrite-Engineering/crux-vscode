@@ -50,9 +50,7 @@ import { designPathOf, parseWebviewSelection, selectedSignalOf } from '../webvie
 import { WebviewCrossProbeBridge } from '../webview/cross-probe';
 import { StemsHostBridge, stemsOpenDialogFrame, type StemsDialogTarget, type StemsHostFs } from '../webview/stems-host';
 import { WaveformLoadWatch, type WaveformLinkPanel } from '../links/waveform-panels';
-import type { WaveformTerminalHandle, WaveformTerminalTarget } from '../links/terminal-targets';
-import { readVcdHierarchy } from '../links/vcd-hierarchy';
-import type { HierarchyLookup } from '../links/sim-text';
+import { WaveformTerminalTab, type WaveformTerminalHandle, type WaveformTerminalTarget } from '../links/terminal-targets';
 
 /** How long to wait for the app's first frame before posting anyway. */
 export const FIRST_FRAME_WAIT_MS = 30_000;
@@ -306,21 +304,15 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
     // VCD header, read once and only when a line first asks; the other
     // formats keep their hierarchy inside the app, which the bridge cannot
     // be asked, so for them no name is offered (a time still is).
-    let hierarchy: Promise<HierarchyLookup | undefined> | undefined;
-    let selectedSignal: { readonly kind: string; readonly path: string } | undefined;
-    const headerSource = document.byteSource;
-    const terminal = this.deps.adoptTerminalTarget?.({
+    const terminalTab = new WaveformTerminalTab({
       fileName: document.displayName,
+      formatToken: document.format?.token,
+      headerSource: document.byteSource,
       highlights,
       load,
-      hierarchy: () => {
-        if (document.format?.token !== 'vcd' || headerSource === undefined) return Promise.resolve(undefined);
-        hierarchy ??= readVcdHierarchy(headerSource);
-        return hierarchy;
-      },
-      selectedSignal: () => selectedSignal,
       reveal: () => panel.reveal(undefined, false),
     });
+    const terminal = this.deps.adoptTerminalTarget?.(terminalTab.target);
     if (panel.active) terminal?.activate();
     panel.onDidChangeViewState((event) => {
       if (event.webviewPanel.active) terminal?.activate();
@@ -379,9 +371,7 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
           // Read at message time, not at resolve time: a tab the user drags
           // into another group keeps working, because `panel.viewColumn`
           // tracks the move.
-          this.acceptSelection(envelope, panel.viewColumn, (signal) => {
-            selectedSignal = signal;
-          }),
+          this.acceptSelection(envelope, panel.viewColumn, (signal) => terminalTab.selectionChanged(signal)),
         onDiagnostic: (diagnostic) => {
           if (diagnostic.kind === 'first-frame') firstFrame.resolve();
         },

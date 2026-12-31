@@ -99,7 +99,6 @@
   "Stems files": "Stems ファイル",
   "Move the WaveCrux cursor to {0}": "WaveCrux のカーソルを {0} に移動",
   "Add {0} to WaveCrux and select it": "{0} を WaveCrux に追加して選択",
-  "Reveal {0} in the WaveCrux signal tree": "WaveCrux の信号ツリーで {0} を表示",
   "The cursor in {0} is not at {1}. The WaveCrux output says why.": "{0} のカーソルは {1} にありません。理由は WaveCrux の出力に表示されています。",
   "Select a signal in {0} first. WaveCrux moves the cursor through the selected signal.": "先に {0} で信号を選択してください。WaveCrux は選択した信号を通してカーソルを移動します。",
   "{0} has no signal or scope named {1}.": "{0} に {1} という信号またはスコープはありません。",

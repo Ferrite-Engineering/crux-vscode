@@ -99,7 +99,6 @@
   "Stems files": "Stems 文件",
   "Move the WaveCrux cursor to {0}": "将 WaveCrux 光标移到 {0}",
   "Add {0} to WaveCrux and select it": "将 {0} 添加到 WaveCrux 并选中",
-  "Reveal {0} in the WaveCrux signal tree": "在 WaveCrux 信号树中显示 {0}",
   "The cursor in {0} is not at {1}. The WaveCrux output says why.": "{0} 中的光标不在 {1}。WaveCrux 输出中说明了原因。",
   "Select a signal in {0} first. WaveCrux moves the cursor through the selected signal.": "请先在 {0} 中选择一个信号。WaveCrux 通过所选信号移动光标。",
   "{0} has no signal or scope named {1}.": "{0} 中没有名为 {1} 的信号或作用域。",

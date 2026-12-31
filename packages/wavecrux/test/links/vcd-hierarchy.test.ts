@@ -3,7 +3,7 @@ import { readVcdHierarchy, VcdHierarchyBuilder, MAX_HIERARCHY_NAMES } from '../.
 
 const HEADER = `$date today $end
 $version Icarus Verilog $end
-$comment $scope module fake $end $var wire 1 ! ghost $end $end
+$comment $scope module fake $var wire 1 ! ghost $end
 $timescale 1ps $end
 $scope module top $end
 $var wire 1 ! clk $end
@@ -50,6 +50,8 @@ describe('readVcdHierarchy', () => {
   it('does not take names from a comment, from after the scope closed, or from value changes', async () => {
     const hierarchy = await readVcdHierarchy(source(HEADER));
     expect(hierarchy?.entry('fake')).toBeUndefined();
+    expect(hierarchy?.entry('ghost')).toBeUndefined();
+    expect(hierarchy?.entry('fake.ghost')).toBeUndefined();
     expect(hierarchy?.entry('top.ghost')).toBeUndefined();
     expect(hierarchy?.entry('top.other.x')).toBeUndefined();
     expect(hierarchy?.entry('top.u_core.alu.clk')).toBeUndefined();

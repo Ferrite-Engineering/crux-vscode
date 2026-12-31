@@ -24,7 +24,6 @@ import {
 export const waveformTerminalStrings = {
   timeTooltip: (time: string): string => vscode.l10n.t('Move the WaveCrux cursor to {0}', time),
   variableTooltip: (path: string): string => vscode.l10n.t('Add {0} to WaveCrux and select it', path),
-  scopeTooltip: (path: string): string => vscode.l10n.t('Reveal {0} in the WaveCrux signal tree', path),
 };
 
 /** The sentence for [outcome] that needs one, or `undefined`. */
@@ -32,7 +31,6 @@ export function terminalOutcomeMessage(outcome: TerminalOutcome, fileName: strin
   switch (outcome.kind) {
     case 'placed':
     case 'selected':
-    case 'revealed':
       return undefined;
     case 'time-not-exact':
       return vscode.l10n.t(
@@ -101,14 +99,16 @@ export function registerWaveformTerminalLinks(options: {
       const hierarchy = await target.hierarchy();
       if (hierarchy !== undefined) {
         for (const name of findHierarchyPaths(terminalContext.line, hierarchy)) {
+          // A scope is not offered: the app's scope highlight adds every
+          // signal under it rather than revealing it in the tree, which a
+          // click on a log line must not do. See NEXT-crux-vscode-21-5.
+          if (name.entry === 'scope') continue;
           found.push(
             make(
               name.startIndex,
               name.length,
-              name.entry === 'scope'
-                ? waveformTerminalStrings.scopeTooltip(name.path)
-                : waveformTerminalStrings.variableTooltip(name.path),
-              { kind: 'name', path: name.path, entry: name.entry },
+              waveformTerminalStrings.variableTooltip(name.path),
+              { kind: 'name', path: name.path },
               name.path,
             ),
           );
@@ -123,7 +123,10 @@ export function registerWaveformTerminalLinks(options: {
       if (target === undefined) return;
       target.reveal();
       const outcome = await runTerminalAction(link.action, target);
-      log(`   terminal link: ${link.action.kind} ${outcome.kind}`);
+      log(
+        `   terminal link: ${link.action.kind} ${outcome.kind}` +
+          (outcome.kind === 'time-not-exact' ? ` (${outcome.detail})` : ''),
+      );
       const message = terminalOutcomeMessage(outcome, target.fileName, link.what);
       if (message === undefined) return;
       if (outcome.kind === 'load-failed') {

@@ -10,7 +10,8 @@
  */
 import type { WaveformLinkPanel } from './waveform-panels';
 import { LINK_LOAD_TIMEOUT_MS } from './waveform-panels';
-import type { HierarchyEntry, HierarchyLookup } from './sim-text';
+import type { HierarchyLookup } from './sim-text';
+import { readVcdHierarchy, type HeaderByteSource } from './vcd-hierarchy';
 
 /** One open waveform, as a terminal link sees it. */
 export interface WaveformTerminalTarget extends WaveformLinkPanel {
@@ -23,8 +24,62 @@ export interface WaveformTerminalTarget extends WaveformLinkPanel {
   readonly hierarchy: () => Promise<HierarchyLookup | undefined>;
   /** The signal the user last selected in this tab, if any. */
   readonly selectedSignal: () => { readonly kind: string; readonly path: string } | undefined;
+  /**
+   * Record [element] as the tab's selected signal. The app does not announce a
+   * selection it made because a peer asked, so the host notes it itself.
+   */
+  readonly noteSelected: (element: { readonly kind: string; readonly path: string }) => void;
   /** Bring the tab to the front. */
   readonly reveal: () => void;
+}
+
+/**
+ * One waveform tab's side of a terminal link: its names (read from the VCD
+ * header, once, on the first line that asks), and the signal it last had
+ * selected. Kept apart from the editor so the rules are tested without one.
+ */
+export class WaveformTerminalTab {
+  private hierarchyRead: Promise<HierarchyLookup | undefined> | undefined;
+  private selected: { readonly kind: string; readonly path: string } | undefined;
+
+  readonly target: WaveformTerminalTarget;
+
+  constructor(
+    options: {
+      readonly fileName: string;
+      /** The format token (`vcd`, `fst`, ...), or `undefined` when unknown. */
+      readonly formatToken: string | undefined;
+      readonly headerSource: HeaderByteSource | undefined;
+      readonly highlights: WaveformLinkPanel['highlights'];
+      readonly load: WaveformLinkPanel['load'];
+      readonly reveal: () => void;
+    },
+  ) {
+    this.target = {
+      fileName: options.fileName,
+      highlights: options.highlights,
+      load: options.load,
+      // Only VCD: the other formats keep their hierarchy inside the app, which
+      // the bridge cannot be asked, so for them no name is offered.
+      hierarchy: () => {
+        if (options.formatToken !== 'vcd' || options.headerSource === undefined) {
+          return Promise.resolve(undefined);
+        }
+        this.hierarchyRead ??= readVcdHierarchy(options.headerSource);
+        return this.hierarchyRead;
+      },
+      selectedSignal: () => this.selected,
+      noteSelected: (element) => {
+        this.selected = element;
+      },
+      reveal: () => options.reveal(),
+    };
+  }
+
+  /** The signal the viewer announced as selected (or none, when cleared). */
+  selectionChanged(signal: { readonly kind: string; readonly path: string } | undefined): void {
+    this.selected = signal;
+  }
 }
 
 /** Handed back on adoption. */
@@ -64,7 +119,7 @@ export class WaveformTerminalTargets {
 /** What a click asks for. */
 export type TerminalAction =
   | { readonly kind: 'time'; readonly time: string; readonly timePs?: number }
-  | { readonly kind: 'name'; readonly path: string; readonly entry: HierarchyEntry };
+  | { readonly kind: 'name'; readonly path: string };
 
 /** What a click did. */
 export type TerminalOutcome =
@@ -76,8 +131,6 @@ export type TerminalOutcome =
   | { readonly kind: 'needs-selection' }
   /** The variable is added and selected. */
   | { readonly kind: 'selected' }
-  /** The scope is revealed in the signal tree. */
-  | { readonly kind: 'revealed' }
   /** The app did not find the name. */
   | { readonly kind: 'not-found' }
   | { readonly kind: 'load-failed' }
@@ -87,8 +140,8 @@ export type TerminalOutcome =
  * Do [action] in [target].
  *
  * A time moves the cursor the only way the app offers, through a signal: the
- * signal the user has selected there. A variable is added and selected; a
- * scope is revealed in the signal tree. All three are the same
+ * signal the user has selected there. A variable is added and selected (a
+ * scope is not offered: see NEXT-crux-vscode-21-5). Both are the same
  * `request_highlight` a peer sends, so the app resolves and places exactly as
  * it does for one.
  */
@@ -103,7 +156,7 @@ export async function runTerminalAction(
     if (selected === undefined) return { kind: 'needs-selection' };
     element = selected;
   } else {
-    element = { kind: action.entry === 'scope' ? 'scope' : 'signal', path: action.path };
+    element = { kind: 'signal', path: action.path };
   }
   const load = await target.load.wait(timeoutMs);
   if (load === 'failed') return { kind: 'load-failed' };
@@ -115,7 +168,11 @@ export async function runTerminalAction(
   });
   switch (answer.outcome) {
     case 'honored':
-      if (action.kind === 'name') return { kind: action.entry === 'scope' ? 'revealed' : 'selected' };
+      if (action.kind === 'name') {
+        // The viewer now has this signal selected without having said so.
+        target.noteSelected(element);
+        return { kind: 'selected' };
+      }
       return answer.detail !== undefined ? { kind: 'time-not-exact', detail: answer.detail } : { kind: 'placed' };
     case 'refused':
       return { kind: 'not-found' };

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   runTerminalAction,
+  WaveformTerminalTab,
   WaveformTerminalTargets,
   type WaveformTerminalTarget,
 } from '../../src/links/terminal-targets';
@@ -25,9 +26,47 @@ function fakeTarget(options: {
     load: { wait: () => Promise.resolve(options.load ?? 'loaded') },
     hierarchy: () => Promise.resolve(undefined),
     selectedSignal: () => options.selected,
+    noteSelected: () => {},
     reveal: () => {},
   };
 }
+
+function tabFor(
+  answer: WebviewHighlightAnswer = { outcome: 'honored' },
+  options: { formatToken?: string | undefined; source?: string } = {},
+): WaveformTerminalTab {
+  const bytes = new TextEncoder().encode(options.source ?? '$scope module top $end $var wire 1 ! clk $end $upscope $end $enddefinitions $end\n');
+  return new WaveformTerminalTab({
+    fileName: 'a.vcd',
+    formatToken: 'formatToken' in options ? options.formatToken : 'vcd',
+    headerSource: { totalBytes: bytes.byteLength, read: (o, l) => Promise.resolve(bytes.subarray(o, o + l)) },
+    highlights: { request: () => Promise.resolve(answer) },
+    load: { wait: () => Promise.resolve('loaded') },
+    reveal: () => {},
+  });
+}
+
+describe('WaveformTerminalTab', () => {
+  it('reads names from a VCD and from nothing else', async () => {
+    expect((await tabFor().target.hierarchy())?.entry('top.clk')).toBe('variable');
+    expect(await tabFor(undefined, { formatToken: 'fst' }).target.hierarchy()).toBeUndefined();
+    expect(await tabFor(undefined, { formatToken: undefined }).target.hierarchy()).toBeUndefined();
+  });
+
+  it('reads the header once, however many lines ask', async () => {
+    const tab = tabFor();
+    expect(await tab.target.hierarchy()).toBe(await tab.target.hierarchy());
+  });
+
+  it('follows the selection the viewer announces, and a cleared one', () => {
+    const tab = tabFor();
+    expect(tab.target.selectedSignal()).toBeUndefined();
+    tab.selectionChanged({ kind: 'net', path: 'top.clk' });
+    expect(tab.target.selectedSignal()).toEqual({ kind: 'net', path: 'top.clk' });
+    tab.selectionChanged(undefined);
+    expect(tab.target.selectedSignal()).toBeUndefined();
+  });
+});
 
 describe('WaveformTerminalTargets', () => {
   it('offers nothing while no waveform is open', () => {
@@ -66,21 +105,35 @@ describe('runTerminalAction', () => {
   it('adds and selects a variable through a signal highlight', async () => {
     const requests: WebviewHighlightRequest[] = [];
     const outcome = await runTerminalAction(
-      { kind: 'name', path: 'top.u_core.alu.result', entry: 'variable' },
+      { kind: 'name', path: 'top.u_core.alu.result' },
       fakeTarget({ requests }),
     );
     expect(outcome).toEqual({ kind: 'selected' });
     expect(requests).toEqual([{ element: { kind: 'signal', path: 'top.u_core.alu.result' }, metadata: {} }]);
   });
 
-  it('reveals a scope through a scope highlight', async () => {
+  it('records a name click as the selected signal, so a time click after it uses that name', async () => {
+    const tab = tabFor();
     const requests: WebviewHighlightRequest[] = [];
-    const outcome = await runTerminalAction(
-      { kind: 'name', path: 'top.u_core', entry: 'scope' },
-      fakeTarget({ requests }),
-    );
-    expect(outcome).toEqual({ kind: 'revealed' });
-    expect(requests[0]?.element).toEqual({ kind: 'scope', path: 'top.u_core' });
+    const target = { ...tab.target, highlights: { request: (r: WebviewHighlightRequest) => { requests.push(r); return Promise.resolve<WebviewHighlightAnswer>({ outcome: 'honored' }); } } };
+    // The user had selected A in the viewer; the click on B moves the viewer to B.
+    tab.selectionChanged({ kind: 'signal', path: 'top.a' });
+    await runTerminalAction({ kind: 'name', path: 'top.u_core.alu.result' }, target);
+    await runTerminalAction({ kind: 'time', time: '50000' }, target);
+    expect(requests[1]?.element).toEqual({ kind: 'signal', path: 'top.u_core.alu.result' });
+  });
+
+  it('lets a time click through a name that was clicked before any selection in the viewer', async () => {
+    const tab = tabFor();
+    expect(await runTerminalAction({ kind: 'time', time: '5' }, tab.target)).toEqual({ kind: 'needs-selection' });
+    await runTerminalAction({ kind: 'name', path: 'top.clk' }, tab.target);
+    expect(await runTerminalAction({ kind: 'time', time: '5' }, tab.target)).toEqual({ kind: 'placed' });
+  });
+
+  it('does not record a name the app refused', async () => {
+    const tab = tabFor({ outcome: 'refused' });
+    await runTerminalAction({ kind: 'name', path: 'top.nope' }, tab.target);
+    expect(tab.target.selectedSignal()).toBeUndefined();
   });
 
   it('moves the cursor through the selected signal, with the time and its picoseconds', async () => {
@@ -118,7 +171,7 @@ describe('runTerminalAction', () => {
   });
 
   it('reports a name the app does not have, a failed load and silence', async () => {
-    const action = { kind: 'name', path: 'top.x', entry: 'variable' } as const;
+    const action = { kind: 'name', path: 'top.x' } as const;
     expect(await runTerminalAction(action, fakeTarget({ answer: { outcome: 'refused' } }))).toEqual({ kind: 'not-found' });
     expect(await runTerminalAction(action, fakeTarget({ load: 'failed' }))).toEqual({ kind: 'load-failed' });
     expect(await runTerminalAction(action, fakeTarget({ load: 'timeout' }))).toEqual({ kind: 'not-answered' });

@@ -1138,9 +1138,13 @@ open.
   for them no name is a link and a time still is.
 - *Click* (`terminal-targets.ts`): the last active waveform tab, or the last
   opened before any was active. A variable is a `request_highlight` for a
-  `signal` (added and selected), a scope one for a `scope` (revealed in the
-  signal tree), a time one for the signal the user last selected in that tab
-  with the `time` field. With no signal selected the click says so and asks the
+  `signal` (added and selected, and recorded as the tab's selected signal,
+  because the app does not announce a selection it made for a peer), a time one
+  for the signal selected in that tab with the `time` field. A scope is not
+  offered: the app's `scope` highlight adds every signal under it and reveals
+  nothing in the tree (NEXT-crux-vscode-21-5). A bare `@` number is ticks of the
+  dump's timescale, so a log in another unit (UVM in ns over a ps dump) needs
+  its unit written. With no signal selected the click says so and asks the
   app nothing, because the bridge places a cursor only through a highlighted
   element.
 - Not ported: the desktop app's cocotb log correlation parsing lives in the app

@@ -145,11 +145,14 @@ cursor.
 While a waveform is open, a simulator's log in the terminal links into it:
 
 - A time (`@ 50000`, `50,000 ns`, `12.5us`, `3 ps`) moves the cursor there. The
-  cursor moves through the signal selected in the waveform, so select one first.
-  Seconds and milliseconds count only after an `@`.
-- A signal or scope name (`top.u_core.alu.result`) adds and selects the signal,
-  or shows the scope in the signal tree. Only names the open waveform holds are
-  links, so ordinary dotted text stays plain. Names are read for `.vcd` files; for
+  cursor moves through the signal selected in the waveform, so select one first
+  (a signal you add by clicking its name in the terminal counts as selected).
+  Seconds and milliseconds count only after an `@`. A bare `@` number is read in
+  the waveform's own timescale, so a log printed in a different time unit (a
+  UVM log in ns over a dump in ps) needs the unit written out.
+- A signal name (`top.u_core.alu.result`) adds the signal to the waveform and
+  selects it. Scope names are not links yet. Only names the open waveform holds
+  are links, so ordinary dotted text stays plain. Names are read for `.vcd` files; for
   `.fst`, `.ghw` and `.lxt` a time is a link and a name is not.
 
 With several waveforms open, the one you used last is the one that moves. With

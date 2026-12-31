@@ -3,6 +3,7 @@ import {
   DESIGN_PATH_ELEMENT_KINDS,
   designPathOf,
   parseWebviewSelection,
+  selectedSignalOf,
 } from '../src/webview/selection-navigation';
 
 /**
@@ -104,5 +105,35 @@ describe('which element of a selection names a design path', () => {
 
   it('ignores a blank path', () => {
     expect(designPathOf({ elements: [{ kind: 'signal', path: '   ' }], metadata: {} })).toBeUndefined();
+  });
+});
+
+describe('which element of a selection a terminal time moves the cursor through', () => {
+  it('is the signal, net, port or instance the viewer selected', () => {
+    for (const kind of ['signal', 'net', 'port', 'instance']) {
+      expect(selectedSignalOf({ elements: [{ kind, path: ' top.a ' }], metadata: {} })).toEqual({ kind, path: 'top.a' });
+    }
+  });
+
+  it('is nothing for a marker, a scope or a cleared selection', () => {
+    expect(selectedSignalOf({ elements: [{ kind: 'marker', path: 'm1' }], metadata: {} })).toBeUndefined();
+    expect(selectedSignalOf({ elements: [{ kind: 'scope', path: 'top' }], metadata: {} })).toBeUndefined();
+    expect(selectedSignalOf({ elements: [], metadata: {} })).toBeUndefined();
+  });
+
+  it('is nothing for a blank path', () => {
+    expect(selectedSignalOf({ elements: [{ kind: 'signal', path: '  ' }], metadata: {} })).toBeUndefined();
+  });
+
+  it('skips a scope to the signal after it', () => {
+    expect(
+      selectedSignalOf({
+        elements: [
+          { kind: 'scope', path: 'top' },
+          { kind: 'signal', path: 'top.a' },
+        ],
+        metadata: {},
+      }),
+    ).toEqual({ kind: 'signal', path: 'top.a' });
   });
 });
