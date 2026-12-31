@@ -140,6 +140,21 @@ not open in this window is opened only after you confirm it. In the editor
 panel a link with a time but no signal opens the file without moving the
 cursor.
 
+## Times and signal names in the terminal
+
+While a waveform is open, a simulator's log in the terminal links into it:
+
+- A time (`@ 50000`, `50,000 ns`, `12.5us`, `3 ps`) moves the cursor there. The
+  cursor moves through the signal selected in the waveform, so select one first.
+  Seconds and milliseconds count only after an `@`.
+- A signal or scope name (`top.u_core.alu.result`) adds and selects the signal,
+  or shows the scope in the signal tree. Only names the open waveform holds are
+  links, so ordinary dotted text stays plain. Names are read for `.vcd` files; for
+  `.fst`, `.ghw` and `.lxt` a time is a link and a name is not.
+
+With several waveforms open, the one you used last is the one that moves. With
+none open, nothing in the terminal is a link.
+
 ## Settings
 
 | Setting | Default | What it does |

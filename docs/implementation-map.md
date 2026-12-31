@@ -1070,6 +1070,8 @@ query. Three ways in, one flow (`host-core/src/links/flow.ts`):
 | `wavecrux.openLink` / `netcrux.openLink` (argument or input box) | `desktopLinkFromText`: the desktop form unchanged, or the editor form under any editor scheme, query as written |
 | terminal links (`findCruxLinks`) | as the command |
 
+Times and names printed by a simulator are a separate provider; see "Simulator times and names in a terminal" below.
+
 Then, in order: the product's parser (the desktop parser's keys, bounds and
 refusals; NetCrux also refuses a path not absolute as written), the file check
 (`vetLinkTarget`: the CXP floor with no roots, Windows device and stream names,
@@ -1116,6 +1118,34 @@ one test. A case the port fails is fixed in the port, never in the corpus.
   words ("Opened {0}, but it has no cell named {1}."). An HDL source opens as text
   at the line the stems index gives for the name, only when the index places it
   in that same file.
+
+**Simulator times and names in a terminal (WaveCrux).** A second terminal link
+provider (`wavecrux/src/links/terminal-links.ts`) reads a simulator's log
+against the waveform that is open, and offers nothing while no waveform tab is
+open.
+
+- *Times* (`sim-text.ts`): `@ 50000` (ticks of the dump's timescale, or with a
+  unit), and a number with fs, ps, ns, us or `µs` (`50,000 ns`, `12.5us`,
+  `3 ps`). ms and s count only after an `@`, so "took 100 ms" stays text. A
+  fraction with no unit, a number inside a word, a URL, an address or a
+  `key=value` is not a time. The time goes to the app in the link `t` grammar,
+  with `crux.time_ps` when it is whole picoseconds.
+- *Names*: a dotted name is a link only when the open dump's hierarchy holds
+  exactly that name (a bit select falls back to the bare name). The hierarchy
+  is read from the VCD header on the open descriptor (`vcd-hierarchy.ts`,
+  bounded, never the whole file). FST, GHW and LXT headers are compressed
+  binary and the app owns their hierarchy, which the bridge cannot be asked, so
+  for them no name is a link and a time still is.
+- *Click* (`terminal-targets.ts`): the last active waveform tab, or the last
+  opened before any was active. A variable is a `request_highlight` for a
+  `signal` (added and selected), a scope one for a `scope` (revealed in the
+  signal tree), a time one for the signal the user last selected in that tab
+  with the `time` field. With no signal selected the click says so and asks the
+  app nothing, because the bridge places a cursor only through a highlighted
+  element.
+- Not ported: the desktop app's cocotb log correlation parsing lives in the app
+  and has no TypeScript counterpart; the two surfaces read a log with their own
+  patterns until a shared one exists.
 
 **Forks.** The URI handler is VS Code's extension API, so a fork that keeps it
 routes `<its scheme>://ferrite-engineering.<product>/…` to the extension. The

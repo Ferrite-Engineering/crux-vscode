@@ -46,10 +46,13 @@ import { handleWebviewMessage, renderWaveCruxWebview, type DiagnosticSink } from
 import { hostSessionFrame } from '../webview/host-session';
 import { WebviewValueSource } from '../webview/value-query';
 import { WebviewHighlightTarget } from '../webview/highlight-bridge';
-import { designPathOf, parseWebviewSelection } from '../webview/selection-navigation';
+import { designPathOf, parseWebviewSelection, selectedSignalOf } from '../webview/selection-navigation';
 import { WebviewCrossProbeBridge } from '../webview/cross-probe';
 import { StemsHostBridge, stemsOpenDialogFrame, type StemsDialogTarget, type StemsHostFs } from '../webview/stems-host';
 import { WaveformLoadWatch, type WaveformLinkPanel } from '../links/waveform-panels';
+import type { WaveformTerminalHandle, WaveformTerminalTarget } from '../links/terminal-targets';
+import { readVcdHierarchy } from '../links/vcd-hierarchy';
+import type { HierarchyLookup } from '../links/sim-text';
 
 /** How long to wait for the app's first frame before posting anyway. */
 export const FIRST_FRAME_WAIT_MS = 30_000;
@@ -99,6 +102,12 @@ export interface WaveformEditorDependencies {
    * Optional so the provider stays testable without links.
    */
   readonly adoptLinkPanel?: (documentUri: vscode.Uri, panel: WaveformLinkPanel) => () => void;
+  /**
+   * Register this tab as a waveform the terminal's times and names act on
+   * (`links/terminal-targets.ts`). Optional so the provider stays testable
+   * without it.
+   */
+  readonly adoptTerminalTarget?: (target: WaveformTerminalTarget) => WaveformTerminalHandle;
   /**
    * A signal the user selected **in the waveform**, as its design path.
    *
@@ -293,6 +302,30 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
     const load = new WaveformLoadWatch();
     const releaseLinkPanel = this.deps.adoptLinkPanel?.(document.uri, { highlights, load });
 
+    // The terminal's times and names act on this tab. Its names come from the
+    // VCD header, read once and only when a line first asks; the other
+    // formats keep their hierarchy inside the app, which the bridge cannot
+    // be asked, so for them no name is offered (a time still is).
+    let hierarchy: Promise<HierarchyLookup | undefined> | undefined;
+    let selectedSignal: { readonly kind: string; readonly path: string } | undefined;
+    const headerSource = document.byteSource;
+    const terminal = this.deps.adoptTerminalTarget?.({
+      fileName: document.displayName,
+      highlights,
+      load,
+      hierarchy: () => {
+        if (document.format?.token !== 'vcd' || headerSource === undefined) return Promise.resolve(undefined);
+        hierarchy ??= readVcdHierarchy(headerSource);
+        return hierarchy;
+      },
+      selectedSignal: () => selectedSignal,
+      reveal: () => panel.reveal(undefined, false),
+    });
+    if (panel.active) terminal?.activate();
+    panel.onDidChangeViewState((event) => {
+      if (event.webviewPanel.active) terminal?.activate();
+    });
+
     // The Cross-Probe dock tab's state. Constructed here, before the message
     // listener that routes into it, and subscribed from construction rather
     // than from `open()`: the window's CXP peer starts on a settle delay and
@@ -346,7 +379,9 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
           // Read at message time, not at resolve time: a tab the user drags
           // into another group keeps working, because `panel.viewColumn`
           // tracks the move.
-          this.acceptSelection(envelope, panel.viewColumn),
+          this.acceptSelection(envelope, panel.viewColumn, (signal) => {
+            selectedSignal = signal;
+          }),
         onDiagnostic: (diagnostic) => {
           if (diagnostic.kind === 'first-frame') firstFrame.resolve();
         },
@@ -365,6 +400,7 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       releaseHighlightTarget?.();
       load.close();
       releaseLinkPanel?.();
+      terminal?.release();
       // Releases the window-level cross-probe subscription, so a closed tab
       // stops costing a snapshot push on every peer change for the rest of
       // the session.
@@ -507,9 +543,14 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
    * `revealDesignPathInEditor`, one call downstream — so that the setting is
    * read live, in one place, by everything that could navigate.
    */
-  private acceptSelection(envelope: unknown, panelColumn: number | undefined): boolean {
+  private acceptSelection(
+    envelope: unknown,
+    panelColumn: number | undefined,
+    onSelectedSignal: (signal: { readonly kind: string; readonly path: string } | undefined) => void,
+  ): boolean {
     const selection = parseWebviewSelection(envelope);
     if (selection === undefined) return false;
+    onSelectedSignal(selectedSignalOf(selection));
     const designPath = designPathOf(selection);
     if (designPath !== undefined) this.deps.onWaveformSelection?.(designPath, panelColumn);
     return true;

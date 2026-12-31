@@ -106,3 +106,22 @@ export function designPathOf(selection: WebviewSelection): string | undefined {
   }
   return undefined;
 }
+
+/** The element kinds a cursor can be placed through: the ones the app resolves as a signal. */
+const SIGNAL_ELEMENT_KINDS: readonly string[] = ['signal', 'net', 'port', 'instance'];
+
+/**
+ * The signal this selection names, or `undefined` for a cleared selection or
+ * one that is not a signal (a marker, a scope). The terminal's times move the
+ * cursor through it, since the app places a cursor only through a signal.
+ */
+export function selectedSignalOf(
+  selection: WebviewSelection,
+): { readonly kind: string; readonly path: string } | undefined {
+  for (const element of selection.elements) {
+    if (!SIGNAL_ELEMENT_KINDS.includes(element.kind)) continue;
+    const path = element.path.trim();
+    if (path.length > 0) return { kind: element.kind, path };
+  }
+  return undefined;
+}

@@ -96,5 +96,12 @@
   "Pick HDL Source Folder": "HDL 소스 폴더 선택",
   "HDL sources": "HDL 소스",
   "Save Stems File As": "Stems 파일 다른 이름으로 저장",
-  "Stems files": "Stems 파일"
+  "Stems files": "Stems 파일",
+  "Move the WaveCrux cursor to {0}": "WaveCrux 커서를 {0}(으)로 이동",
+  "Add {0} to WaveCrux and select it": "{0}을(를) WaveCrux에 추가하고 선택",
+  "Reveal {0} in the WaveCrux signal tree": "WaveCrux 신호 트리에서 {0} 표시",
+  "The cursor in {0} is not at {1}. The WaveCrux output says why.": "{0}의 커서가 {1}에 있지 않습니다. 이유는 WaveCrux 출력에 표시됩니다.",
+  "Select a signal in {0} first. WaveCrux moves the cursor through the selected signal.": "먼저 {0}에서 신호를 선택하세요. WaveCrux는 선택한 신호를 통해 커서를 이동합니다.",
+  "{0} has no signal or scope named {1}.": "{0}에 {1}(이)라는 신호 또는 스코프가 없습니다.",
+  "The waveform panel for {0} did not answer.": "{0}의 파형 패널이 응답하지 않았습니다."
 }

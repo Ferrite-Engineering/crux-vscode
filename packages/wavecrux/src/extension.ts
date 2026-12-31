@@ -14,6 +14,8 @@ import { createFollowDisabledNotice } from './webview/follow-notice';
 import { WAVECRUX_PRODUCT, waveCruxCapabilityCopy } from './status/copy';
 import { registerWaveCruxLinks } from './links/register';
 import { WaveformPanelRegistry, waveformPanelKey } from './links/waveform-panels';
+import { WaveformTerminalTargets } from './links/terminal-targets';
+import { registerWaveformTerminalLinks } from './links/terminal-links';
 import { StemsDialogTargets, runGenerateRtlStems } from './webview/stems-host';
 import { vscodeStemsHostFs } from './webview/stems-host-vscode';
 
@@ -265,6 +267,9 @@ export function activate(context: vscode.ExtensionContext): hostCore.window.Crux
   // The waveform tabs a link can land in, by file. See `links/waveform-panels.ts`.
   const linkPanels = new WaveformPanelRegistry();
 
+  // The waveform tabs a time or a name in the terminal acts on.
+  const terminalTargets = new WaveformTerminalTargets();
+
   // The waveform tabs `EDACrux: Generate RTL Stems` can open the dialog in.
   const stemsTargets = new StemsDialogTargets();
 
@@ -279,6 +284,7 @@ export function activate(context: vscode.ExtensionContext): hostCore.window.Crux
       adoptValueSource: (source) => annotation.adoptValueSource(source),
       adoptHighlightTarget,
       adoptLinkPanel: (documentUri, panel) => linkPanels.adopt(waveformPanelKey(documentUri.fsPath), panel),
+      adoptTerminalTarget: (target) => terminalTargets.adopt(target),
       // The window's cross-probe state, for the app's Cross-Probe dock tab.
       // Read per panel rather than captured: WaveCrux is deliberately last
       // in the host order, so in a multi-extension window this resolves
@@ -345,6 +351,9 @@ export function activate(context: vscode.ExtensionContext): hostCore.window.Crux
   // `wavecrux://` links and `vscode://ferrite-engineering.wavecrux/open?…`:
   // the URI handler, WaveCrux: Open Link, and links in a terminal.
   registerWaveCruxLinks({ context, panels: linkPanels, log: (line) => sink.append(line) });
+
+  // Simulation times and hierarchical names printed in a terminal.
+  registerWaveformTerminalLinks({ context, targets: terminalTargets, log: (line) => sink.append(line) });
 
   if (process.env[AUTO_OPEN_ENV]) {
     void vscode.commands.executeCommand(OPEN_PANEL_COMMAND);
