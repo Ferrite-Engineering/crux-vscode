@@ -1132,7 +1132,10 @@ open.
 - *Names*: a dotted name is a link only when the open dump's hierarchy holds
   exactly that name (a bit select falls back to the bare name). For a VCD the
   hierarchy is read from the header on the open descriptor
-  (`vcd-hierarchy.ts`, bounded, never the whole file). FST, GHW and LXT headers
+  (`vcd-hierarchy.ts`, bounded, never the whole file), each variable named as
+  the viewer's VCD reader names it: a trailing range the declared size covers
+  is dropped (an 8-bit `data[7:0]` is `data`), any other index kept (an 8-bit
+  `mem[3]` stays `mem[3]`). FST, GHW and LXT headers
   are compressed binary, so for them the app is asked: the line's candidate
   names (`hierarchyCandidates`, at most 256) go in one relayed
   `wavecrux.lookupNames` (`crux.wcp_command`, see 6k), which answers

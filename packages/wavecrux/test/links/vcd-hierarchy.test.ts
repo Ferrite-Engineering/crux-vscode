@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readVcdHierarchy, VcdHierarchyBuilder, MAX_HIERARCHY_NAMES } from '../../src/links/vcd-hierarchy';
+import type { HierarchyEntry } from '../../src/links/sim-text';
 
 const HEADER = `$date today $end
 $version Icarus Verilog $end
@@ -43,8 +44,52 @@ describe('readVcdHierarchy', () => {
     expect(hierarchy?.entry('top.u_core.alu.result')).toBe('variable');
     expect(hierarchy?.entry('top.clk')).toBe('variable');
     expect(hierarchy?.entry('top.bus')).toBe('variable');
-    expect(hierarchy?.entry('top.data[7:0]')).toBe('variable');
+    expect(hierarchy?.entry('top.data')).toBe('variable');
     expect(hierarchy?.entry('other.x')).toBe('variable');
+  });
+
+  // The viewer is wellen: its VCD reader (`parse_name` in wellen 0.25.7's
+  // vcd.rs) drops one trailing index whose width equals the declared size and
+  // keeps any other, which then reads as an array element. The index must
+  // name each variable as the viewer does, or the host answers for a name the
+  // viewer has not got.
+  function variable(declaration: string): (path: string) => HierarchyEntry | undefined {
+    const builder = new VcdHierarchyBuilder();
+    builder.push(`$scope module t $end ${declaration} $upscope $end $enddefinitions $end `);
+    const hierarchy = builder.finish();
+    return (path) => hierarchy?.entry(path);
+  }
+
+  it('drops a bit range the declared size covers, attached to the name or apart from it', () => {
+    const attached = variable('$var reg 8 # data[7:0] $end');
+    expect(attached('t.data')).toBe('variable');
+    expect(attached('t.data[7:0]')).toBeUndefined();
+    const apart = variable('$var wire 8 " bus [7:0] $end');
+    expect(apart('t.bus')).toBe('variable');
+    expect(apart('t.bus[7:0]')).toBeUndefined();
+    expect(variable('$var wire 4 ! lo[0:3] $end')('t.lo')).toBe('variable');
+    expect(variable('$var wire 3 ! n[-1:1] $end')('t.n')).toBe('variable');
+  });
+
+  it('drops a one-bit index on a one-bit variable, as the viewer does', () => {
+    const bit = variable('$var wire 1 ! b[0] $end');
+    expect(bit('t.b')).toBe('variable');
+    expect(bit('t.b[0]')).toBeUndefined();
+  });
+
+  it('keeps an index the declared size does not cover: an array element', () => {
+    expect(variable('$var wire 8 ! m[3] $end')('t.m[3]')).toBe('variable');
+    expect(variable('$var wire 8 ! m [3] $end')('t.m[3]')).toBe('variable');
+    expect(variable('$var wire 8 ! m[3][7:0] $end')('t.m[3]')).toBe('variable');
+    const wrongWidth = variable('$var wire 8 ! w[3:0] $end');
+    expect(wrongWidth('t.w[3:0]')).toBe('variable');
+    expect(wrongWidth('t.w')).toBeUndefined();
+  });
+
+  it('strips only the last index, never every one', () => {
+    const element = variable('$var wire 8 ! m[1][2][7:0] $end');
+    expect(element('t.m[1][2]')).toBe('variable');
+    expect(element('t.m')).toBeUndefined();
   });
 
   it('does not take names from a comment, from after the scope closed, or from value changes', async () => {

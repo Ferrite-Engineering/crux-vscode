@@ -30,6 +30,7 @@ import {
   type ValueQuerySettledBy,
 } from '../../src/webview/value-query';
 import type { HierarchyEntry, HierarchyLookup } from '../../src/links/sim-text';
+import { readVcdHierarchy } from '../../src/links/vcd-hierarchy';
 import type { WaveformLoadState } from '../../src/links/waveform-panels';
 import type { WebviewSelection } from '../../src/webview/selection-navigation';
 import type { WcpRelayAnswer, WcpRelayRequest } from '../../src/webview/wcp-relay';
@@ -43,6 +44,17 @@ const uriOf = (path: string): FakeUri => ({ scheme: 'file', path });
 
 function lookup(names: Record<string, HierarchyEntry>): HierarchyLookup {
   return { entry: (path) => names[path] };
+}
+
+/** The host's index of a GHDL-style header, whose `$var` has the range attached to the name. */
+async function ghdlHierarchy(): Promise<HierarchyLookup> {
+  const bytes = new TextEncoder().encode('$scope module top $end\n$var reg 8 # data[7:0] $end\n$upscope $end\n$enddefinitions $end\n');
+  const hierarchy = await readVcdHierarchy({
+    totalBytes: bytes.byteLength,
+    read: (offset, length) => Promise.resolve(bytes.subarray(offset, offset + length)),
+  });
+  if (hierarchy === undefined) throw new Error('the header did not read');
+  return hierarchy;
 }
 
 interface FakeTab {
@@ -231,6 +243,21 @@ describe('addSignals', () => {
     // The app selects what it shows and does not announce it: the tab now
     // has it as its selected signal (the next setCursor goes through it).
     expect(tab.selected).toEqual({ kind: 'signal', path: 'top.cpu.pc' });
+  });
+
+  it('asks the app for a .vcd variable the dump declared with its range attached (GHDL)', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/ghdl.vcd', { format: 'vcd', hierarchy: await ghdlHierarchy() });
+    viewer.adopt(tab.tab);
+    tab.answers.push({ outcome: 'honored' });
+    expect(await viewer.api().addSignals({ paths: ['top.data', 'top.data[7:0]'] })).toMatchObject({
+      outcome: 'done',
+      results: [
+        { path: 'top.data', outcome: 'shown', exact: true },
+        { path: 'top.data[7:0]', outcome: 'not-found', exact: true },
+      ],
+    });
+    expect(tab.requests).toEqual([{ element: { kind: 'signal', path: 'top.data' }, metadata: {} }]);
   });
 
   it('adds a scope as a scope, and refuses a scope given as a signal or a signal given as a scope', async () => {
@@ -709,6 +736,23 @@ describe('loadViewerState', () => {
     );
     expect(await viewer.api().loadViewerState({ state: saved as never })).toMatchObject({ outcome: 'done', cursor: 'placed' });
     expect(tab.relayed.map((request) => request.command)).toEqual(['clear', 'add_items', 'add_items', 'set_cursor']);
+  });
+
+  it('puts back a .vcd row the app named without the range the dump attached to it (GHDL)', async () => {
+    // The app reads `data[7:0]` at 8 bits as `top.data` (wellen drops the
+    // range the width covers) and reports that path as displayed.
+    const viewer = service();
+    const tab = fakeTab('/w/ghdl.vcd', { format: 'vcd', hierarchy: await ghdlHierarchy() });
+    const handle = viewer.adopt(tab.tab);
+    handle.itemsChanged({ added: true, paths: ['top.data'], count: 1, displayed: ['top.data'] });
+    const saved = viewer.api().getViewerState();
+    expect(saved).toMatchObject({ displayedSignals: ['top.data'] });
+    tab.wcpAnswers.push({ outcome: 'ok', result: {} }, { outcome: 'ok', result: { items: [{ id: 1, path: 'top.data' }] } });
+    expect(await viewer.api().loadViewerState({ state: saved as never })).toMatchObject({
+      outcome: 'done',
+      results: [{ path: 'top.data', outcome: 'shown', exact: true }],
+    });
+    expect(tab.relayed).toEqual([{ command: 'clear' }, { command: 'add_items', data: { items: ['top.data'] } }]);
   });
 
   it('refuses a malformed state before asking anything', async () => {

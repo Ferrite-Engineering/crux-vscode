@@ -5,6 +5,7 @@ import {
   type HierarchyEntry,
   type HierarchyLookup,
 } from '../../src/links/sim-text';
+import { VcdHierarchyBuilder } from '../../src/links/vcd-hierarchy';
 
 function times(line: string): string[] {
   return findSimulatorTimes(line).map((found) => line.slice(found.startIndex, found.startIndex + found.length));
@@ -168,5 +169,17 @@ describe('findHierarchyPaths', () => {
 
   it('finds a name that happens to look like a library path when the dump has it', () => {
     expect(names('use std.logic here')).toEqual(['std.logic']);
+  });
+
+  it('links a bit select of a variable the dump declared with its range attached (GHDL)', () => {
+    const builder = new VcdHierarchyBuilder();
+    builder.push('$scope module top $end $var reg 8 # data[7:0] $end $upscope $end $enddefinitions $end ');
+    const ghdl = builder.finish();
+    expect(ghdl).toBeDefined();
+    if (ghdl === undefined) return;
+    expect(findHierarchyPaths('top.data[3] and top.data', ghdl)).toEqual([
+      { startIndex: 0, length: 11, path: 'top.data', entry: 'variable' },
+      { startIndex: 16, length: 8, path: 'top.data', entry: 'variable' },
+    ]);
   });
 });

@@ -26,6 +26,33 @@ export interface HeaderByteSource {
   read(offset: number, length: number): Promise<Uint8Array>;
 }
 
+/** One index at the end of a name: `[7:0]`, `[3]`, `[-1:1]`. */
+const TRAILING_INDEX = /\[(-?\d+)(?::(-?\d+))?\]$/u;
+
+/**
+ * The name the viewer gives a `$var` whose reference is [reference] (the
+ * tokens after the id: `data[7:0]`, or `bus` and `[7:0]`) and whose declared
+ * size is [size], or `undefined` when there is none.
+ *
+ * The viewer reads the dump with wellen, whose VCD reader (`parse_name`)
+ * takes the reference as one name and drops one trailing index whose width
+ * (|msb - lsb| + 1, one for a single index) equals the declared size: an
+ * 8-bit `data[7:0]` and a 1-bit `b[0]` are `data` and `b`. An index of any
+ * other width is kept, and the viewer shows the variable as an array element
+ * under its full name (`mem[3]`, `mem [3]` and an 8-bit `mem[3][7:0]` are all
+ * `mem[3]`). Only the last index is ever dropped. Spaces are not part of the
+ * name.
+ */
+function variableName(reference: readonly string[], size: number): string | undefined {
+  const raw = reference.join('');
+  if (raw.length === 0) return undefined;
+  const index = TRAILING_INDEX.exec(raw);
+  if (index === null || index.index === 0) return raw;
+  const msb = Number(index[1]);
+  const lsb = index[2] === undefined ? msb : Number(index[2]);
+  return Math.abs(msb - lsb) + 1 === size ? raw.slice(0, index.index) : raw;
+}
+
 /** The names of a hierarchy, in a map. */
 class MapHierarchy implements HierarchyLookup {
   constructor(private readonly names: ReadonlyMap<string, HierarchyEntry>) {}
@@ -39,10 +66,10 @@ class MapHierarchy implements HierarchyLookup {
  * Builds the hierarchy from header text pushed in pieces.
  *
  * Tokens are white-space separated. `$scope <type> <name> $end` opens a scope,
- * `$upscope $end` closes one, `$var <type> <size> <id> <name> [range] $end`
+ * `$upscope $end` closes one, `$var <type> <size> <id> <reference> $end`
  * declares a variable, and every other `$keyword … $end` (date, version,
  * timescale, comment) is skipped whole, so a `$scope` inside a comment is
- * not a scope.
+ * not a scope. A variable is named as the viewer names it: see [variableName].
  */
 export class VcdHierarchyBuilder {
   /**
@@ -126,7 +153,7 @@ export class VcdHierarchyBuilder {
     } else if (keyword === '$upscope') {
       this.stack.pop();
     } else if (keyword === '$var') {
-      const name = rest[3];
+      const name = variableName(rest.slice(3), Number(rest[1]));
       if (name !== undefined) this.add([...this.stack, name].join('.'), 'variable');
     }
   }
