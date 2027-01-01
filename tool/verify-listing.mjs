@@ -21,8 +21,8 @@
 //      absolute URLs to public destinations, and this is what keeps that true.
 //   4. The listing README and the listing strings follow the suite's copy
 //      rules (no em dashes, no "honest" framing or "stated plainly", SBY
-//      rather than its old name). Nothing else reads them before a stranger
-//      does.
+//      rather than its old name, American spelling). Nothing else reads them
+//      before a stranger does.
 //
 // Usage: node tool/verify-listing.mjs
 
@@ -138,7 +138,7 @@ function checkGalleryBanner(pkg, manifest) {
     return;
   }
   if (!/^#[0-9A-Fa-f]{6}$/.test(banner.color ?? '')) {
-    fail(pkg, `galleryBanner.color "${banner.color}" is not a 6-digit hex colour`);
+    fail(pkg, `galleryBanner.color "${banner.color}" is not a 6-digit hex color`);
   }
   if (banner.theme !== 'dark' && banner.theme !== 'light') {
     fail(pkg, `galleryBanner.theme "${banner.theme}" must be "dark" or "light"`);
@@ -252,15 +252,22 @@ function checkReadme(pkg, pkgDir) {
 
 /**
  * The suite's copy rules for anything a user reads: no em dashes, no
- * "honest" framing or meta-commentary such as "stated plainly", and the
- * formal tool is called SBY. The listing README and the listing strings are
- * the first copy a stranger reads, and nothing else in CI reads them.
+ * "honest" framing or meta-commentary such as "stated plainly", the formal
+ * tool is called SBY, and the spelling is American, as in the extensions' own
+ * strings (License, color, canceled). The listing README and the listing
+ * strings are the first copy a stranger reads, and nothing else in CI reads
+ * them. Identifiers are already American (`workbench.colorCustomizations`),
+ * so the spelling ban has no exemptions to make.
  */
 const BANNED_COPY = [
   { pattern: /\u2014/, why: 'an em dash (use a colon, comma, parentheses or a new sentence)' },
   { pattern: /stated plainly/i, why: '"stated plainly" (meta-commentary)' },
   { pattern: /\bhonest(ly)?\b/i, why: '"honest" framing' },
   { pattern: /SymbiYosys/, why: '"SymbiYosys" (the suite says SBY)' },
+  {
+    pattern: /\b(licence|(re)?colour|honour|cancell(ed|ing)|recognis|organis|behaviour|catalogue)/i,
+    why: 'a British spelling (the suite writes American English: license, color, honor, canceled, recognize, organize, behavior, catalog)',
+  },
 ];
 
 function checkCopy(pkg, where, text) {
@@ -274,14 +281,14 @@ function checkCopy(pkg, where, text) {
 
 /**
  * Each VSIX is redistributed on its own, so it carries its own licence text —
- * `vsce` warns when it cannot find one, and the Marketplace renders a Licence
+ * `vsce` warns when it cannot find one, and the Marketplace renders a License
  * tab from it. The copies are checked against the root file rather than merely
  * existing, because five copies of a licence are five chances to drift.
  */
 function checkLicense(pkg, pkgDir, rootLicense) {
   const file = path.join(pkgDir, 'LICENSE');
   if (!existsSync(file)) {
-    fail(pkg, 'no LICENSE — vsce warns and the listing has no Licence tab');
+    fail(pkg, 'no LICENSE — vsce warns and the listing has no License tab');
     return;
   }
   if (readFileSync(file, 'utf8') !== rootLicense) {

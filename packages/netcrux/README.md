@@ -13,7 +13,7 @@ highlights it in a running NetCrux schematic.
 
 - **Registries:** [Marketplace](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.netcrux)
   · [Open VSX](https://open-vsx.org/extension/ferrite-engineering/netcrux) (Cursor, Windsurf, VSCodium, Theia)
-- **Licence:** Apache-2.0 · **Home:** [netcrux.app](https://netcrux.app/)
+- **License:** Apache-2.0 · **Home:** [netcrux.app](https://netcrux.app/)
 
 ---
 
@@ -81,7 +81,7 @@ your machine and opens the preview on the result.
 - **Reload on save.** Once the preview is open, saving any file of the design
   (a source, the filelist, the manifest, or a file in one of its include
   folders) elaborates it again half a second later, and the preview follows.
-  If the first run failed or you cancelled it, saving does nothing until you
+  If the first run failed or you canceled it, saving does nothing until you
   run **Open Schematic Preview** again.
 - **Which Yosys.** Set `netcrux.yosysPath` to a path or a program name. Empty
   looks for `yosys` on `PATH` and then in `/opt/homebrew/bin`, `/usr/local/bin`
@@ -257,7 +257,7 @@ confirm it.
   for you.
 - **It advertises no inbound capabilities**, because a NetCrux-only VSCode
   window genuinely has nothing to highlight. It will not accept a request it
-  cannot honour just to look well-connected.
+  cannot honor just to look well-connected.
 - **Restricted workspaces.** It runs with limited support in a folder you
   have not trusted: it reads the source, stems and netlist files you open,
   draws a netlist with its own bundled viewer, and sends selections to a

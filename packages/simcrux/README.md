@@ -9,7 +9,7 @@ exists.
 
 - **Registries:** [Marketplace](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.simcrux)
   · [Open VSX](https://open-vsx.org/extension/ferrite-engineering/simcrux) (Cursor, Windsurf, VSCodium, Theia)
-- **Licence:** Apache-2.0 · **Home:** [simcrux.app](https://simcrux.app/)
+- **License:** Apache-2.0 · **Home:** [simcrux.app](https://simcrux.app/)
 
 ---
 

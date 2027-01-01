@@ -13,7 +13,7 @@ editor tab, beside the RTL that produced it.
 
 - **Registries:** [Marketplace](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.wavecrux)
   · [Open VSX](https://open-vsx.org/extension/ferrite-engineering/wavecrux) (Cursor, Windsurf, VSCodium, Theia)
-- **Licence:** Apache-2.0 · **Home:** [wavecrux.app](https://wavecrux.app/)
+- **License:** Apache-2.0 · **Home:** [wavecrux.app](https://wavecrux.app/)
 
 ---
 
@@ -44,7 +44,7 @@ claiming to draw a nicer square wave. The claim is everything above.
   are tabs: they split, they go to a second editor group, they restore with
   the window, and `workbench.editorAssociations` works on them.
 - **Live theme bridge.** The viewer follows your VSCode theme (light, dark and
-  high-contrast) with a WCAG contrast floor enforced on signal colours, so a
+  high-contrast) with a WCAG contrast floor enforced on signal colors, so a
   high-contrast theme does not produce an unreadable trace.
 - **Large files stream.** Bytes reach the viewer in 4 MiB chunks rather than as
   one allocation, with a 256 MiB ceiling. Cold start measured at 246–406 ms.
@@ -97,7 +97,7 @@ pack to get all four at once.
 
 ## Default editor for `.vcd`
 
-WaveCrux claims `.vcd` with default priority, which VSCode honours. Some VSCode
+WaveCrux claims `.vcd` with default priority, which VSCode honors. Some VSCode
 forks that install from Open VSX open `.vcd` in the plain text editor anyway and
 list WaveCrux only under **Reopen Editor With...**. When that happens WaveCrux
 asks **once** whether to make it the default for `*.vcd`. Say yes and it writes
@@ -172,14 +172,14 @@ none open, nothing in the terminal is a link.
 | `edacrux.crossProbe.openSourceFocusesEditor` | `true` | Move the cursor into the editor when a peer asks to open a source location |
 | `edacrux.crossProbe.followWaveformSelection` | `false` | Reveal a signal's RTL declaration in the editor when you select it in a waveform tab in this window |
 
-## Colours
+## Colors
 
-The annotations take their colour from your theme and stay muted by default.
-Each has its own colour id, so a theme can style it, and you can raise the
+The annotations take their color from your theme and stay muted by default.
+Each has its own color id, so a theme can style it, and you can raise the
 contrast (for a projector or a screen recording, say) in
-`workbench.colorCustomizations` without recolouring CodeLenses:
+`workbench.colorCustomizations` without recoloring CodeLenses:
 
-| Colour id | Default | Used for |
+| Color id | Default | Used for |
 |---|---|---|
 | `edacrux.rtlAnnotationForeground` | `editorCodeLens.foreground` | A signal value at the end of a source line |
 | `edacrux.rtlAnnotationAmbiguousForeground` | `editorWarning.foreground` | A name that matches more than one signal |

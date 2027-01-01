@@ -10,7 +10,7 @@ to, with capabilities composed from whatever you actually installed.
 
 - **Registries:** [Marketplace](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.edacrux)
   · [Open VSX](https://open-vsx.org/extension/ferrite-engineering/edacrux) (Cursor, Windsurf, VSCodium, Theia)
-- **Licence:** Apache-2.0 · **Home:** [edacrux.app](https://edacrux.app/)
+- **License:** Apache-2.0 · **Home:** [edacrux.app](https://edacrux.app/)
 
 ---
 
@@ -46,7 +46,7 @@ Concretely, and only what is actually wired today:
 
 - Your window publishes **exactly one** CXP manifest, whichever subset of the
   four you install, with capabilities composed as the union of what those
-  extensions can genuinely honour, never a capability nothing routes.
+  extensions can genuinely honor, never a capability nothing routes.
 - A peer that sends `request_open_source` gets the file opened at the right
   line, and the tab brought forward without stealing your keyboard focus or
   raising the window.
@@ -97,7 +97,7 @@ VSCode telemetry off turns it off here immediately.
 English, 简体中文, 日本語 and 한국어. Hand-translated across all four
 extensions, commands and settings included.
 
-## Licence
+## License
 
 **Apache-2.0**, all four extensions and the shared host. Permissive, familiar to
 corporate legal review, and no network-copyleft obligation to reason about if

@@ -10,7 +10,7 @@ fix, writing into the same waiver file the LintCrux Pro application reads.
 
 - **Registries:** [Marketplace](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.lintcrux)
   · [Open VSX](https://open-vsx.org/extension/ferrite-engineering/lintcrux) (Cursor, Windsurf, VSCodium, Theia)
-- **Licence:** Apache-2.0 · **Home:** [lintcrux.app](https://lintcrux.app/)
+- **License:** Apache-2.0 · **Home:** [lintcrux.app](https://lintcrux.app/)
 
 ---
 
