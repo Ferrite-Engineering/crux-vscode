@@ -64,6 +64,11 @@ export class BackendStdoutReader {
   private preambleSeen = false;
   private buffer: Uint8Array = new Uint8Array(0);
 
+  /** True once the preamble has been read: the process speaks the protocol. */
+  get started(): boolean {
+    return this.preambleSeen;
+  }
+
   push(chunk: Uint8Array): Uint8Array[] {
     this.buffer = concat(this.buffer, chunk);
     if (!this.preambleSeen) {

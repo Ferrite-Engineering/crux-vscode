@@ -1234,7 +1234,13 @@ How the flow runs and how the platform VSIX is built is in
   x86-64 with the bundle present, so the universal VSIX and every other
   platform keep the byte path unchanged. A file too large for bytes on such a
   tab gets the too-large notice only after the webview turns out not to speak
-  the backend.
+  the backend, or the process does not start.
+- **The app is told only after the process starts.** The editor waits for the
+  preamble before it posts `crux.open_waveform_backend`, so a binary that
+  cannot run on this host (a `noexec` extensions directory, SELinux, a missing
+  shared library) costs the tab nothing: it opens by bytes as before. After an
+  end, the relay answers every frame with the `ended` message again, because
+  the first one can reach the webview before the app's client listens.
 - **A backend tab keeps its webview context.** Releasing the context while
   hidden would drop the app's connection and every loaded signal; a byte tab
   can rebuild from the document, a backend tab would have to reopen the file.

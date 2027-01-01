@@ -110,6 +110,17 @@ export const EDITOR_HOST_KIND = 'vscode';
  */
 export const HOST_BRIDGE_SEAM_GLOBAL = 'cruxHostBridge';
 
+/**
+ * The global the WaveCrux app sets at startup to say what it can do:
+ * `{remoteBackend: <protocol major>}`. The shim reads it at first frame and
+ * reports `remoteBackend` in its first-frame diagnostic; the editor sends the
+ * backend open only when that is the major it speaks. Named
+ * `kHostBridgeCapabilitiesGlobal` on the Dart side. A mismatch fails
+ * silently (every tab takes the byte path), so a test pins the literal and
+ * runs the shim against it.
+ */
+export const WAVECRUX_CAPABILITIES_GLOBAL = 'cruxWaveCruxCapabilities';
+
 /** Bumped when the host↔webview message shape changes incompatibly. */
 export const EDITOR_HOST_PROTOCOL_VERSION = 1;
 
@@ -481,7 +492,7 @@ function bootScript(): string {
       // remoteBackend: the backend protocol major the app speaks, from the
       // global it sets during startup (kHostBridgeCapabilitiesGlobal); 0 for
       // a payload that predates it, which the host answers with bytes.
-      var caps = window.cruxWaveCruxCapabilities;
+      var caps = window.${WAVECRUX_CAPABILITIES_GLOBAL};
       post('first-frame', {
         coldStartMs: Math.round(performance.now() - bootMark),
         views: document.querySelectorAll('flutter-view').length,

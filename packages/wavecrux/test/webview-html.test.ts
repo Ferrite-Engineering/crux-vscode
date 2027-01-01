@@ -1,4 +1,5 @@
 import { cxp } from '@crux-vscode/host-core';
+import * as vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { CXP_FRAME_TYPE, HOST_PEER_ID } from '../src/webview/open-waveform';
 import {
@@ -9,6 +10,7 @@ import {
   FLUTTER_FONT_ORIGIN,
   HOST_BRIDGE_SEAM_GLOBAL,
   THEME_TOKENS_KIND,
+  WAVECRUX_CAPABILITIES_GLOBAL,
   buildContentSecurityPolicy,
   createNonce,
   renderWebviewHtml,
@@ -187,6 +189,76 @@ describe('index.html shim', () => {
     const html = render();
     expect(html).toContain(`'flutter-first-frame'`);
     expect(html).toContain('coldStartMs');
+  });
+});
+
+/**
+ * Runs the shim's inline boot script in a bare VM context standing in for the
+ * webview (only what the script touches), sets [capabilities] as the app
+ * would, fires `flutter-first-frame`, and returns the first-frame detail the
+ * shim posted to the host.
+ */
+function firstFrameDetail(capabilities: unknown, set = true): Record<string, unknown> | undefined {
+  const html = render();
+  const open = '<script nonce="TESTNONCE">';
+  const start = html.indexOf(open) + open.length;
+  const script = html.slice(start, html.indexOf('</script>', start));
+  const listeners = new Map<string, (() => void)[]>();
+  const posted: { type?: string; kind?: string; detail?: Record<string, unknown> }[] = [];
+  const noop = (): undefined => undefined;
+  const sandbox: Record<string, unknown> = {
+    acquireVsCodeApi: () => ({ postMessage: (message: (typeof posted)[number]) => posted.push(message) }),
+    performance: { now: () => 0 },
+    navigator: { userAgent: 'test' },
+    console: { error: noop, warn: noop },
+    fetch: () => Promise.resolve({ ok: true }),
+    setTimeout: noop,
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    MutationObserver: class {
+      observe(): void {}
+    },
+    location: { origin: 'vscode-webview://test' },
+    postMessage: noop,
+    addEventListener: (name: string, listener: () => void) => {
+      listeners.set(name, [...(listeners.get(name) ?? []), listener]);
+    },
+    document: {
+      baseURI: BASE_URI,
+      addEventListener: noop,
+      querySelectorAll: () => [],
+      getElementById: () => null,
+      body: { dataset: {} },
+      documentElement: {},
+    },
+  };
+  sandbox['window'] = sandbox;
+  const context = vm.createContext(sandbox);
+  vm.runInContext(script, context);
+  // The app sets the global during startup, after the shim ran.
+  if (set) sandbox[WAVECRUX_CAPABILITIES_GLOBAL] = capabilities;
+  for (const listener of listeners.get('flutter-first-frame') ?? []) listener();
+  return posted.find((m) => m.type === DIAGNOSTIC_MESSAGE_TYPE && m.kind === 'first-frame')?.detail;
+}
+
+describe('capability handshake', () => {
+  it('reads the global the Dart side sets (kHostBridgeCapabilitiesGlobal)', () => {
+    // Pinned as a literal: `kHostBridgeCapabilitiesGlobal` in the WaveCrux
+    // app's host_bridge_messages.dart. Renaming either side alone would send
+    // every tab down the byte path without an error anywhere.
+    expect(WAVECRUX_CAPABILITIES_GLOBAL).toBe('cruxWaveCruxCapabilities');
+    expect(render()).toContain('window.cruxWaveCruxCapabilities');
+  });
+
+  it('reports the app’s remoteBackend major in the first-frame diagnostic', () => {
+    expect(firstFrameDetail({ remoteBackend: 1 })?.['remoteBackend']).toBe(1);
+    expect(firstFrameDetail({ remoteBackend: 2 })?.['remoteBackend']).toBe(2);
+  });
+
+  it('reports 0 without the global, without the key, or with a value that is not a number', () => {
+    expect(firstFrameDetail(undefined, false)?.['remoteBackend']).toBe(0);
+    expect(firstFrameDetail({})?.['remoteBackend']).toBe(0);
+    expect(firstFrameDetail({ remoteBackend: '1' })?.['remoteBackend']).toBe(0);
+    expect(firstFrameDetail(null)?.['remoteBackend']).toBe(0);
   });
 });
 

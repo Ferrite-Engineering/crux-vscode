@@ -339,15 +339,21 @@ document in VCD, FST or GHW opens this way instead of by bytes:
 
 1. The tab's webview reports `remoteBackend: 1` in its first-frame diagnostic.
 2. The extension starts `wavecrux serve --stdio` for that tab, one process per
-   tab, so the webview's request ids need no rewriting.
+   tab, so the webview's request ids need no rewriting, and waits for the
+   process's preamble (`BackendRelay.ready`, at most 15 s). A process that
+   exits, prints something else first or stays silent leaves the tab on the
+   byte path (or the too-large notice), and the output channel says
+   `<file>: the backend did not start (<reason>); sending bytes`.
 3. It posts `crux.open_waveform_backend` with the file's path. The app opens a
    `RemoteWaveformDataSource` whose frames ride `crux.backend` messages.
 4. `BackendRelay` (`src/backend/relay.ts`) strips the preamble, adds and strips
    the `u32` length prefix, holds every frame to 16 MiB, and answers two
    requests itself without forwarding them: `list`, and an `open` of any path
-   but the tab's file. A process that exits, prints text before its preamble
-   or sends an oversized frame ends the connection with a message the app
-   shows, and the extension offers to reopen the tab.
+   but the tab's file. A process that exits or sends an oversized frame ends
+   the connection with a message the app shows (the relay repeats it in
+   answer to every later frame, so a client that subscribed after it still
+   fails), and the extension shows a warning naming the file and the reason,
+   telling the user to close the tab and open the file again.
 
 A backend tab keeps its webview context while hidden (the app holds the
 connection), and closing the tab stops the process. The message shapes are

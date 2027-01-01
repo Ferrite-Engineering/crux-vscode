@@ -46,10 +46,14 @@ vi.mock('../../src/editor/byte-source', async (importOriginal) => {
 const EXECUTABLE = '/ext/wavecrux/bin/linux-x64/bin/wavecrux';
 const GiB = 1024 * 1024 * 1024;
 
+/** `WCXB`, NUL, major 1, CR LF: spec/remote-backend/protocol.md §2.1. */
+const PREAMBLE = [0x57, 0x43, 0x58, 0x42, 0x00, 0x01, 0x0d, 0x0a];
+
 class FakeProcess implements BackendProcess {
   readonly written: Uint8Array[] = [];
   killed = 0;
   private out: ((chunk: Uint8Array) => void)[] = [];
+  private exits: ((description: string) => void)[] = [];
   write(bytes: Uint8Array): void {
     this.written.push(bytes);
   }
@@ -57,12 +61,17 @@ class FakeProcess implements BackendProcess {
     this.out.push(listener);
   }
   onStderr(): void {}
-  onExit(): void {}
+  onExit(listener: (description: string) => void): void {
+    this.exits.push(listener);
+  }
   kill(): void {
     this.killed += 1;
   }
   emit(bytes: number[]): void {
     for (const l of this.out) l(new Uint8Array(bytes));
+  }
+  exit(description: string): void {
+    for (const l of this.exits) l(description);
   }
 }
 
@@ -89,10 +98,14 @@ function uriFor(path: string, scheme = 'file'): vscode.Uri {
   return { scheme, path, fsPath: path, toString: () => `${scheme}://${path}` } as unknown as vscode.Uri;
 }
 
-function provider(backend?: WaveformBackendLauncher): WaveformEditorProvider {
+function provider(
+  backend?: WaveformBackendLauncher,
+  watch: { log?: string[]; ended?: string[] } = {},
+): WaveformEditorProvider {
   return new WaveformEditorProvider({
     extensionUri: uriFor('/ext/wavecrux'),
-    sink: { append: () => undefined },
+    sink: { append: (line: string) => watch.log?.push(line) },
+    onBackendEnded: (name, detail) => watch.ended?.push(`${name}: ${detail}`),
     ...(backend !== undefined ? { backend } : {}),
   });
 }
@@ -216,7 +229,7 @@ describe('openCustomDocument chooses the backend', () => {
 });
 
 describe('a tab the backend serves', () => {
-  it('starts one process, posts the open envelope instead of bytes, and relays frames both ways', async () => {
+  it('starts one process, posts the open envelope instead of bytes once it starts, and relays frames both ways', async () => {
     const backend = launcher();
     const { panel, receive, posted, dispose } = fakePanel();
     provider(backend).resolveCustomEditor(documentFor('huge.fst', 20 * GiB, EXECUTABLE), panel);
@@ -224,6 +237,11 @@ describe('a tab the backend serves', () => {
     receive(firstFrame(1));
     await settle();
     expect(backend.started).toEqual([EXECUTABLE]);
+    // Nothing is announced until the process has printed its preamble.
+    expect(kinds(posted)).not.toContain(OPEN_WAVEFORM_BACKEND_KIND);
+    const process = backend.processes[0];
+    process?.emit(PREAMBLE);
+    await settle();
     expect(kinds(posted)).toContain(OPEN_WAVEFORM_BACKEND_KIND);
     expect(kinds(posted)).not.toContain(OPEN_WAVEFORM_KIND);
     expect(posted.some((p) => p.envelope?.kind === 'crux.open_waveform_chunk')).toBe(false);
@@ -234,14 +252,74 @@ describe('a tab the backend serves', () => {
     const json = new TextEncoder().encode(JSON.stringify({ id: 1, op: 'open', path: '/data/huge.fst' }));
     const frame = new Uint8Array([json.length, 0, 0, 0, ...json]);
     receive({ type: 'crux.backend', protocol: 1, frame });
-    const process = backend.processes[0];
     expect(process?.written).toHaveLength(1);
     // …and the process's frames come back to the app.
-    process?.emit([0x57, 0x43, 0x58, 0x42, 0x00, 0x01, 0x0d, 0x0a, 3, 0, 0, 0, 7, 8, 9]);
+    process?.emit([3, 0, 0, 0, 7, 8, 9]);
     expect(posted.at(-1)).toEqual({ type: 'crux.backend', protocol: 1, frame: new Uint8Array([7, 8, 9]) });
 
     dispose();
     expect(process?.killed).toBe(1);
+  });
+
+  it('sends bytes, with no open envelope and no warning, when the process exits before its preamble', async () => {
+    const backend = launcher();
+    const log: string[] = [];
+    const ended: string[] = [];
+    const { panel, receive, posted, dispose } = fakePanel();
+    provider(backend, { log, ended }).resolveCustomEditor(documentFor('small.vcd', 64, EXECUTABLE), panel);
+    receive(firstFrame(1));
+    await settle();
+    expect(backend.started).toEqual([EXECUTABLE]);
+    backend.processes[0]?.exit('the backend exited with code 127');
+    await settle();
+    expect(kinds(posted)).not.toContain(OPEN_WAVEFORM_BACKEND_KIND);
+    expect(kinds(posted)).toContain(OPEN_WAVEFORM_KIND);
+    expect(log).toContain('   small.vcd: the backend did not start (the backend exited with code 127); sending bytes');
+    expect(ended).toEqual([]);
+    dispose();
+  });
+
+  it('sends bytes when the process prints something other than the preamble', async () => {
+    const backend = launcher();
+    const { panel, receive, posted, dispose } = fakePanel();
+    provider(backend).resolveCustomEditor(documentFor('small.fst', 64, EXECUTABLE), panel);
+    receive(firstFrame(1));
+    await settle();
+    const process = backend.processes[0];
+    process?.emit([...new TextEncoder().encode('error while loading shared libraries\n'), ...PREAMBLE]);
+    await settle();
+    expect(process?.killed).toBeGreaterThan(0);
+    expect(kinds(posted)).not.toContain(OPEN_WAVEFORM_BACKEND_KIND);
+    expect(kinds(posted)).toContain(OPEN_WAVEFORM_KIND);
+    dispose();
+  });
+
+  it('shows the too-large notice when the backend for a file too large for bytes does not start', async () => {
+    const backend = launcher();
+    const { panel, receive, posted, dispose } = fakePanel();
+    provider(backend).resolveCustomEditor(documentFor('huge.fst', 20 * GiB, EXECUTABLE), panel);
+    receive(firstFrame(1));
+    await settle();
+    backend.processes[0]?.exit('the backend did not start: spawn EACCES');
+    await settle();
+    expect(kinds(posted)).not.toContain(OPEN_WAVEFORM_BACKEND_KIND);
+    expect(kinds(posted)).not.toContain(OPEN_WAVEFORM_KIND);
+    expect(panel.webview.html).toContain('too large');
+    dispose();
+  });
+
+  it('warns when the process stops after the tab opened through it', async () => {
+    const backend = launcher();
+    const ended: string[] = [];
+    const { panel, receive, dispose } = fakePanel();
+    provider(backend, { ended }).resolveCustomEditor(documentFor('huge.fst', 20 * GiB, EXECUTABLE), panel);
+    receive(firstFrame(1));
+    await settle();
+    backend.processes[0]?.emit(PREAMBLE);
+    await settle();
+    backend.processes[0]?.exit('the backend exited with code 3');
+    expect(ended).toEqual(['huge.fst: the backend exited with code 3']);
+    dispose();
   });
 
   it('sends bytes to an app that does not report the backend', async () => {

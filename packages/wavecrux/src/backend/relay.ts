@@ -16,6 +16,12 @@
  * shaped like a frame is dropped. Refusals are answered in the protocol's
  * own error shape, so the client's request fails instead of hanging.
  *
+ * [BackendRelay.ready] says whether the process started (its preamble
+ * arrived); the editor waits for it before it tells the app to use the
+ * backend. Once the connection has ended, every later frame from the webview
+ * is answered with the `ended` message again, so a client that subscribed
+ * after the first one still learns why.
+ *
  * No `vscode` import: the process is an interface, so the rules are tested
  * against a fake process and, behind an opt-in, the real binary.
  */
@@ -35,6 +41,13 @@ const BRIDGE_PROTOCOL = 1;
 
 /** How many stderr lines the relay keeps to explain an exit. */
 export const STDERR_TAIL_LINES = 20;
+
+/**
+ * How long a process has to print the preamble before the relay gives up on
+ * it. Starting the CLI reads nothing of the dump (the file opens on the
+ * client's `open`), so this covers a cold binary on a slow remote disk.
+ */
+export const BACKEND_START_TIMEOUT_MS = 15_000;
 
 /** What the relay needs from the backend process. */
 export interface BackendProcess {
@@ -61,6 +74,8 @@ export interface BackendRelayOptions {
   readonly log: (line: string) => void;
   /** Told once when the connection ends for any reason but [BackendRelay.dispose]. */
   readonly onEnded?: (detail: string) => void;
+  /** Overrides [BACKEND_START_TIMEOUT_MS]. */
+  readonly startTimeoutMs?: number;
 }
 
 /** Why the relay refused or dropped a frame from the webview. */
@@ -72,8 +87,37 @@ export class BackendRelay {
   private stderrPartial = '';
   private ended = false;
   private disposed = false;
+  /** Why the connection ended, once [end] has run; unset after [stop]. */
+  private endedDetail: string | undefined;
+  private startSettled = false;
+  private resolveStart!: () => void;
+  private rejectStart!: (error: Error) => void;
+  private startTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /**
+   * Settles once the process has shown it speaks the protocol: resolves when
+   * its preamble arrives, rejects with the reason when it exits, prints
+   * something else, speaks another major, or stays silent past
+   * [BACKEND_START_TIMEOUT_MS] first (and when the relay is stopped first).
+   * The editor waits on it before it tells the app to use the backend, so a
+   * process that cannot run leaves the tab on the byte path.
+   */
+  readonly ready: Promise<void>;
 
   constructor(private readonly options: BackendRelayOptions) {
+    this.ready = new Promise<void>((resolve, reject) => {
+      this.resolveStart = resolve;
+      this.rejectStart = reject;
+    });
+    // Nobody has to wait on it; an unread rejection is not an error.
+    this.ready.catch(() => undefined);
+    const startTimeoutMs = options.startTimeoutMs ?? BACKEND_START_TIMEOUT_MS;
+    this.startTimer = setTimeout(() => {
+      this.startTimer = undefined;
+      this.end(`the backend did not start within ${Math.round(startTimeoutMs / 1000)} s`);
+    }, startTimeoutMs);
+    // The watch must not keep a test run or a shutting-down host alive.
+    this.startTimer.unref();
     const { process } = options;
     process.onStdout((chunk) => this.fromProcess(chunk));
     process.onStderr((chunk) => this.fromStderr(chunk));
@@ -101,7 +145,15 @@ export class BackendRelay {
     if (typeof raw !== 'object' || raw === null) return false;
     const message = raw as { type?: unknown; frame?: unknown; close?: unknown };
     if (message.type !== BACKEND_FRAME_TYPE) return false;
-    if (this.ended) return true;
+    if (this.ended) {
+      // The `ended` posted when the process stopped may have reached the
+      // webview before its client subscribed (the bridge's inbound stream
+      // drops a message nobody listens for). Say it again to every frame
+      // after, so the client's request fails instead of waiting for good.
+      // Not after the viewer's own close, and not after dispose (post drops).
+      if (this.endedDetail !== undefined && message.close !== true) this.postEnded(this.endedDetail);
+      return true;
+    }
     if (message.close === true) {
       this.options.log('   backend: closed by the viewer');
       this.stop();
@@ -156,6 +208,7 @@ export class BackendRelay {
       this.end(messageOf(error));
       return;
     }
+    if (this.reader.started) this.settleStart();
     for (const frame of frames) {
       this.post({ type: BACKEND_FRAME_TYPE, protocol: BRIDGE_PROTOCOL, frame });
     }
@@ -182,10 +235,12 @@ export class BackendRelay {
     if (tail.length > 0) this.stderrTail.push(tail);
     const last = this.stderrTail[this.stderrTail.length - 1];
     const detail = last !== undefined && !description.includes(last) ? `${description}: ${last}` : description;
+    this.endedDetail = detail;
     this.options.log(`   backend: ended (${detail})`);
     this.options.process.kill();
+    this.settleStart(detail);
     if (this.disposed) return;
-    this.post({ type: BACKEND_FRAME_TYPE, protocol: BRIDGE_PROTOCOL, ended: true, detail });
+    this.postEnded(detail);
     this.options.onEnded?.(detail);
   }
 
@@ -193,6 +248,26 @@ export class BackendRelay {
     if (this.ended) return;
     this.ended = true;
     this.options.process.kill();
+    this.settleStart('the backend was stopped before it started');
+  }
+
+  /**
+   * Settles [ready] once: resolved without [failure], rejected with it. A
+   * failure after the preamble changes nothing here; [end] reports it.
+   */
+  private settleStart(failure?: string): void {
+    if (this.startSettled) return;
+    this.startSettled = true;
+    if (this.startTimer !== undefined) {
+      clearTimeout(this.startTimer);
+      this.startTimer = undefined;
+    }
+    if (failure === undefined) this.resolveStart();
+    else this.rejectStart(new Error(failure));
+  }
+
+  private postEnded(detail: string): void {
+    this.post({ type: BACKEND_FRAME_TYPE, protocol: BRIDGE_PROTOCOL, ended: true, detail });
   }
 
   private post(message: BackendMessage): void {

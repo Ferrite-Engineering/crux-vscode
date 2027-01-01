@@ -219,6 +219,70 @@ describe('process to webview', () => {
     process.emitExit('the backend exited with code 127');
     expect(ended[0]).toContain('command not found');
   });
+
+  it('answers every frame after the end with the end again, so a late client still fails', () => {
+    // The first `ended` can reach the webview before its client subscribes
+    // and be dropped there; the client's `hello` must not wait for good.
+    const { process, relay, posted } = setup();
+    process.emitExit('the backend did not start: spawn ENOENT');
+    const first = { type: 'crux.backend', protocol: 1, ended: true, detail: 'the backend did not start: spawn ENOENT' };
+    expect(posted).toEqual([first]);
+    expect(relay.acceptFromWebview(fromWebview(payload({ id: 1, op: 'hello', protocol: 1 })))).toBe(true);
+    expect(relay.acceptFromWebview(fromWebview(payload({ id: 2, op: 'ping' })))).toBe(true);
+    expect(posted).toEqual([first, first, first]);
+    expect(process.written).toHaveLength(0);
+    // The viewer's own close is not answered.
+    relay.acceptFromWebview({ type: BACKEND_FRAME_TYPE, close: true });
+    expect(posted).toHaveLength(3);
+  });
+});
+
+describe('ready', () => {
+  it('resolves when the preamble arrives, whatever happens after', async () => {
+    const { process, relay } = setup();
+    process.emitStdout(new Uint8Array(BACKEND_PREAMBLE.slice(0, 3)));
+    process.emitStdout(new Uint8Array(BACKEND_PREAMBLE.slice(3)));
+    process.emitExit('the backend exited with code 3');
+    await expect(relay.ready).resolves.toBeUndefined();
+  });
+
+  it('rejects with the reason when the process exits before the preamble', async () => {
+    const { process, relay } = setup();
+    process.emitStderr('error while loading shared libraries: libstdc++.so.6\n');
+    process.emitExit('the backend exited with code 127');
+    await expect(relay.ready).rejects.toThrow(
+      'the backend exited with code 127: error while loading shared libraries: libstdc++.so.6',
+    );
+  });
+
+  it('rejects on text before the preamble, and on another protocol major', async () => {
+    const banner = setup();
+    banner.process.emitStdout(new Uint8Array([...new TextEncoder().encode('Welcome\n'), ...BACKEND_PREAMBLE]));
+    await expect(banner.relay.ready).rejects.toThrow('Welcome');
+    const major = setup();
+    major.process.emitStdout(new Uint8Array([0x57, 0x43, 0x58, 0x42, 0x00, 0x02, 0x0d, 0x0a]));
+    await expect(major.relay.ready).rejects.toThrow('protocol 2');
+  });
+
+  it('rejects, and stops the process, when no preamble comes in time', async () => {
+    const process = new FakeProcess();
+    const relay = new BackendRelay({
+      process,
+      allowedPath: ALLOWED,
+      post: () => true,
+      log: () => undefined,
+      startTimeoutMs: 5,
+    });
+    await expect(relay.ready).rejects.toThrow('did not start within');
+    expect(process.killed).toBe(1);
+    expect(relay.isEnded).toBe(true);
+  });
+
+  it('rejects when the relay is disposed before the process started', async () => {
+    const { relay } = setup();
+    relay.dispose();
+    await expect(relay.ready).rejects.toThrow('stopped before it started');
+  });
 });
 
 describe('dispose', () => {
@@ -229,6 +293,7 @@ describe('dispose', () => {
     expect(process.killed).toBe(1);
     process.emitStdout(prefixed(payload({ id: 1, ok: true })));
     process.emitExit('the backend stopped (SIGTERM)');
+    relay.acceptFromWebview(fromWebview(payload({ id: 2, op: 'ping' })));
     expect(posted).toEqual([]);
     expect(ended).toEqual([]);
     expect(relay.isEnded).toBe(true);

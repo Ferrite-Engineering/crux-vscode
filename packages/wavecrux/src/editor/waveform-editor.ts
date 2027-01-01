@@ -554,31 +554,63 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       if (source === undefined) return;
       const launcher = this.deps.backend;
       const executable = document.backendExecutable;
-      if (launcher !== undefined && executable !== undefined && webviewSpeaksBackend(firstFrameDetail)) {
+      const speaksBackend =
+        launcher !== undefined && executable !== undefined && webviewSpeaksBackend(firstFrameDetail);
+      let throughBackend = false;
+      if (speaksBackend) {
         // The backend path: the file stays where it is, the process beside
-        // it answers what the viewer asks, and only those frames cross.
+        // it answers what the viewer asks, and only those frames cross. The
+        // app is told to use it only once the process has printed its
+        // preamble: one that cannot run here (a noexec extensions directory,
+        // a missing shared library) leaves the tab on the byte path below.
         stopRelay();
-        relay = new BackendRelay({
+        let announced = false;
+        const candidate = new BackendRelay({
           process: launcher.start(executable),
           allowedPath: document.uri.fsPath,
           post: (message) => panel.webview.postMessage(message),
           log: (line) => this.deps.sink.append(line),
-          onEnded: (detail) => this.deps.onBackendEnded?.(document.displayName, detail),
+          // A process that never started is the fallback's business, not a
+          // warning: the tab opens through bytes.
+          onEnded: (detail) => {
+            if (announced) this.deps.onBackendEnded?.(document.displayName, detail);
+          },
         });
-        await panel.webview.postMessage(
-          openWaveformBackendFrame({ path: document.uri.fsPath, displayName: document.displayName }),
-        );
-        this.deps.sink.append(`   ${document.displayName}: opened through the backend (${executable})`);
-      } else {
-        if (executable !== undefined) {
+        relay = candidate;
+        let failure: string | undefined;
+        try {
+          await candidate.ready;
+        } catch (error) {
+          failure = error instanceof Error ? error.message : String(error);
+        }
+        // Closed, or released and sent again, while the process started.
+        if (disposed || relay !== candidate) {
+          candidate.dispose();
+          return;
+        }
+        if (failure === undefined && candidate.isEnded) failure = 'the backend stopped as it started';
+        if (failure === undefined) {
+          announced = true;
+          throughBackend = true;
+          await panel.webview.postMessage(
+            openWaveformBackendFrame({ path: document.uri.fsPath, displayName: document.displayName }),
+          );
+          this.deps.sink.append(`   ${document.displayName}: opened through the backend (${executable})`);
+        } else {
+          stopRelay();
+          this.deps.sink.append(`   ${document.displayName}: the backend did not start (${failure}); sending bytes`);
+        }
+      }
+      if (!throughBackend) {
+        if (executable !== undefined && !speaksBackend) {
           this.deps.sink.append(
             `   ${document.displayName}: the viewer does not report the backend; sending bytes`,
           );
         }
         if (document.plan.mode === 'refused') {
           // Only reachable when the backend was planned for a file too large
-          // for bytes and the app cannot use it: the notice the resolve step
-          // would have shown, shown now.
+          // for bytes and the app cannot use it or the process did not start:
+          // the notice the resolve step would have shown, shown now.
           const notice = noticeFor(document, { ignoreBackend: true });
           if (notice !== undefined) {
             panel.webview.options = { enableScripts: false };
