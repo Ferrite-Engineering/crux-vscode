@@ -4,6 +4,7 @@ import * as hostCore from '@crux-vscode/host-core';
 import type { DiagnosticSink } from './webview/panel';
 import { openWaveCruxPanel } from './webview/panel';
 import { WaveformEditorProvider } from './editor/waveform-editor';
+import { findBackend, startBackend } from './backend/spawn';
 import { offerDefaultEditor, vscodeDefaultEditorOfferHost } from './editor/default-editor-offer';
 import { WAVEFORM_VIEW_TYPE, waveformFormatFor } from './formats';
 import { registerWaveCruxStatusSurface } from './status/surface';
@@ -330,6 +331,21 @@ export function activate(context: vscode.ExtensionContext): WaveCruxExports {
         void annotation.indexStemsFile(uri.fsPath);
       },
       adoptStemsTarget: (target) => stemsTargets.adopt(target),
+      // The linux-x64 package carries the open-core CLI; a waveform it
+      // serves is read where it lies (under Remote SSH, on the remote host).
+      backend: {
+        locate: () => findBackend(context.extensionUri.fsPath),
+        start: startBackend,
+      },
+      onBackendEnded: (displayName, detail) => {
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t(
+            'The WaveCrux backend for {0} stopped ({1}). Close the tab and open the file again to restart it.',
+            displayName,
+            detail,
+          ),
+        );
+      },
     }),
   );
 

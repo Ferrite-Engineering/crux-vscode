@@ -65,7 +65,17 @@ export interface PanelDependencies {
    * channel into a scroll of noise the moment a user drags the cursor.
    */
   readonly onCxpEnvelope?: (envelope: unknown) => boolean;
+  /**
+   * Every `crux.backend` message: a remote backend protocol frame from the
+   * app, or its request to stop the backend. The custom editor hands it to
+   * the panel's relay (`backend/relay.ts`). Never logged: a viewer asks for
+   * data on every pan and zoom.
+   */
+  readonly onBackendMessage?: (raw: unknown) => void;
 }
+
+/** Message `type` of a remote backend frame. Mirrors `kHostBridgeBackendFrameType`. */
+export const BACKEND_MESSAGE_TYPE = 'crux.backend';
 
 /** Message `type` reserved for the Dart side's telemetry relay. */
 export const TELEMETRY_MESSAGE_TYPE = 'crux.telemetry';
@@ -98,6 +108,10 @@ export function handleWebviewMessage(raw: unknown, deps: PanelDependencies): voi
   const type = (raw as { type?: unknown }).type;
   if (type === TELEMETRY_MESSAGE_TYPE) {
     deps.recordTelemetryFromWebview?.((raw as { event?: unknown }).event);
+    return;
+  }
+  if (type === BACKEND_MESSAGE_TYPE) {
+    deps.onBackendMessage?.(raw);
     return;
   }
   if (type === CXP_MESSAGE_TYPE) {

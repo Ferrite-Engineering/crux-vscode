@@ -20,6 +20,10 @@ packages/pack/extension/
 # Produced by tool/build-wavecrux-web.mjs; the "package" script requires it.
 packages/*/media/
 
+# Staged Linux x86-64 backend for the platform VSIX.
+# Produced by tool/build-wavecrux-backend.mjs; "package:linux-x64" requires it.
+packages/wavecrux/bin/
+
 # Test / coverage
 coverage/
 .vitest-cache/

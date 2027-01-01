@@ -1208,6 +1208,37 @@ Other extensions drive the WaveCrux viewer through `exports.viewer` and six
   registration per id in VS Code; a shared viewer-neutral API is an agreement
   with VaporView's author).
 
+## 6l. The remote backend in the editor (WaveCrux)
+
+How the flow runs and how the platform VSIX is built is in
+`docs/webview-hosting.md` §6.1; the modules are `packages/wavecrux/src/backend/`
+(`framer.ts`, `relay.ts`, `spawn.ts`). The decisions, and why:
+
+- **One process per tab.** The protocol's request ids are chosen by the client
+  and unique per connection. One process shared by several tabs would need the
+  relay to rewrite ids both ways and to keep one tab's `close` from closing
+  another's file; a process per tab needs neither, and a dump is usually open
+  in one tab.
+- **The relay answers `list` and a foreign `open` itself.** The webview is a
+  renderer the extension does not fully trust: an `open` of another path would
+  let it read any file the remote user can, and `list` would let it browse the
+  remote disk. Both are refused in the protocol's own error shape, so the
+  app's client handles them like any server error.
+- **The capability rides the first-frame diagnostic.** The extension must not
+  send `crux.open_waveform_backend` to a payload that cannot take it. The app
+  sets `cruxWaveCruxCapabilities` when its bridge installs and the shim reports
+  it with the first frame the extension already waits for, so no new message
+  or round trip is needed, and a payload from before the backend falls back to
+  bytes.
+- **Only where the backend can run.** `findBackend` answers only on Linux
+  x86-64 with the bundle present, so the universal VSIX and every other
+  platform keep the byte path unchanged. A file too large for bytes on such a
+  tab gets the too-large notice only after the webview turns out not to speak
+  the backend.
+- **A backend tab keeps its webview context.** Releasing the context while
+  hidden would drop the app's connection and every loaded signal; a byte tab
+  can rebuild from the document, a backend tab would have to reopen the file.
+
 ## 7. Telemetry
 
 **`form_factor` is `vscode`** for every event this pack sends

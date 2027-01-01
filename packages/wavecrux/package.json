@@ -291,6 +291,7 @@
     "build:web": "node ../../tool/build-wavecrux-web.mjs",
     "watch": "node ../../tool/build-extension.mjs --watch",
     "package": "node ../../tool/build-wavecrux-web.mjs --check && mkdir -p dist && vsce package --no-dependencies --out ./dist/",
+    "package:linux-x64": "node ../../tool/build-wavecrux-web.mjs --check && node ../../tool/build-wavecrux-backend.mjs --check && mkdir -p dist && vsce package --no-dependencies --target linux-x64 --ignoreFile .vscodeignore.linux-x64 --out ./dist/",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",

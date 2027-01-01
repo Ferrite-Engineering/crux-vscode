@@ -1,0 +1,291 @@
+/**
+ * The custom editor's choice between the backend and bytes, and the tab's
+ * backend lifecycle, through the real provider with a fake panel and a fake
+ * backend process. No GUI and no real process: the relay's own rules are
+ * `relay.test.ts`'s, a real process is `spawn.test.ts`'s.
+ */
+import { describe, expect, it, vi } from 'vitest';
+import type * as vscode from 'vscode';
+import { BufferByteSource } from '../../src/editor/byte-source';
+import {
+  WaveformDocument,
+  WaveformEditorProvider,
+  type WaveformBackendLauncher,
+} from '../../src/editor/waveform-editor';
+import { waveformFormatFor } from '../../src/formats';
+import { DIAGNOSTIC_MESSAGE_TYPE } from '../../src/webview/html';
+import {
+  OPEN_WAVEFORM_BACKEND_KIND,
+  OPEN_WAVEFORM_KIND,
+  planWaveformTransfer,
+} from '../../src/webview/open-waveform';
+import type * as panelModule from '../../src/webview/panel';
+import type * as byteSourceModule from '../../src/editor/byte-source';
+import type { BackendProcess } from '../../src/backend/relay';
+import type { BackendLocation } from '../../src/backend/spawn';
+
+const sizes = vi.hoisted(() => ({ byPath: new Map<string, number>() }));
+
+// The staged Flutter payload is not in a test checkout.
+vi.mock('../../src/webview/panel', async (importOriginal) => {
+  const actual = await importOriginal<typeof panelModule>();
+  return { ...actual, renderWaveCruxWebview: () => Promise.resolve(true) };
+});
+
+// `workspace.fs` is the stand-in's; sizes and sources come from here.
+vi.mock('../../src/editor/byte-source', async (importOriginal) => {
+  const actual = await importOriginal<typeof byteSourceModule>();
+  return {
+    ...actual,
+    waveformSizeBytes: (uri: vscode.Uri) => Promise.resolve(sizes.byPath.get(uri.path) ?? 0),
+    openWaveformByteSource: (_uri: vscode.Uri, size: number) =>
+      Promise.resolve(new actual.BufferByteSource(new Uint8Array(Math.min(size, 64)))),
+  };
+});
+
+const EXECUTABLE = '/ext/wavecrux/bin/linux-x64/bin/wavecrux';
+const GiB = 1024 * 1024 * 1024;
+
+class FakeProcess implements BackendProcess {
+  readonly written: Uint8Array[] = [];
+  killed = 0;
+  private out: ((chunk: Uint8Array) => void)[] = [];
+  write(bytes: Uint8Array): void {
+    this.written.push(bytes);
+  }
+  onStdout(listener: (chunk: Uint8Array) => void): void {
+    this.out.push(listener);
+  }
+  onStderr(): void {}
+  onExit(): void {}
+  kill(): void {
+    this.killed += 1;
+  }
+  emit(bytes: number[]): void {
+    for (const l of this.out) l(new Uint8Array(bytes));
+  }
+}
+
+function launcher(location: BackendLocation = { available: true, executable: EXECUTABLE }): WaveformBackendLauncher & {
+  started: string[];
+  processes: FakeProcess[];
+} {
+  const started: string[] = [];
+  const processes: FakeProcess[] = [];
+  return {
+    started,
+    processes,
+    locate: () => location,
+    start: (executable) => {
+      started.push(executable);
+      const p = new FakeProcess();
+      processes.push(p);
+      return p;
+    },
+  };
+}
+
+function uriFor(path: string, scheme = 'file'): vscode.Uri {
+  return { scheme, path, fsPath: path, toString: () => `${scheme}://${path}` } as unknown as vscode.Uri;
+}
+
+function provider(backend?: WaveformBackendLauncher): WaveformEditorProvider {
+  return new WaveformEditorProvider({
+    extensionUri: uriFor('/ext/wavecrux'),
+    sink: { append: () => undefined },
+    ...(backend !== undefined ? { backend } : {}),
+  });
+}
+
+interface Posted {
+  readonly type?: string;
+  readonly envelope?: { readonly kind: string; readonly payload: Record<string, unknown> };
+  readonly frame?: Uint8Array;
+}
+
+function fakePanel(): {
+  panel: vscode.WebviewPanel;
+  receive: (message: unknown) => void;
+  posted: Posted[];
+  dispose: () => void;
+} {
+  let listener: (message: unknown) => void = () => undefined;
+  const posted: Posted[] = [];
+  const disposers: (() => void)[] = [];
+  const panel = {
+    active: true,
+    visible: true,
+    viewColumn: 1,
+    reveal: () => undefined,
+    onDidChangeViewState: () => ({ dispose: () => undefined }),
+    onDidDispose: (callback: () => void) => {
+      disposers.push(callback);
+      return { dispose: () => undefined };
+    },
+    webview: {
+      options: {},
+      html: '',
+      cspSource: 'vscode-resource:',
+      asWebviewUri: (uri: unknown) => uri,
+      postMessage: (frame: Posted) => {
+        posted.push(frame);
+        return Promise.resolve(true);
+      },
+      onDidReceiveMessage: (callback: (message: unknown) => void) => {
+        listener = callback;
+        return { dispose: () => undefined };
+      },
+    },
+  } as unknown as vscode.WebviewPanel;
+  return {
+    panel,
+    receive: (message) => listener(message),
+    posted,
+    dispose: () => {
+      for (const callback of disposers) callback();
+    },
+  };
+}
+
+function firstFrame(remoteBackend?: number): unknown {
+  return {
+    type: DIAGNOSTIC_MESSAGE_TYPE,
+    kind: 'first-frame',
+    atMs: 1,
+    detail: remoteBackend === undefined ? { coldStartMs: 1 } : { coldStartMs: 1, remoteBackend },
+  };
+}
+
+function documentFor(name: string, sizeBytes: number, backendExecutable: string | undefined): WaveformDocument {
+  return new WaveformDocument(
+    uriFor(`/data/${name}`),
+    waveformFormatFor(name),
+    sizeBytes,
+    planWaveformTransfer(sizeBytes),
+    new BufferByteSource(new Uint8Array(Math.min(sizeBytes, 64))),
+    backendExecutable,
+  );
+}
+
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+function kinds(posted: Posted[]): string[] {
+  return posted.flatMap((p) => (p.envelope !== undefined ? [p.envelope.kind] : []));
+}
+
+describe('openCustomDocument chooses the backend', () => {
+  it('for an FST, VCD or GHW on the extension host’s disk, whatever its size', async () => {
+    for (const [name, size] of [
+      ['a.fst', 20 * GiB],
+      ['b.vcd', 1024],
+      ['c.ghw', 300 * 1024 * 1024],
+    ] as const) {
+      sizes.byPath.set(`/data/${name}`, size);
+      const document = await provider(launcher()).openCustomDocument(uriFor(`/data/${name}`));
+      expect(document.backendExecutable, name).toBe(EXECUTABLE);
+      expect(document.byteSource, name).toBeDefined();
+    }
+  });
+
+  it('never for LXT, LXT2, FSDB, an empty file, another scheme, or an install without one', async () => {
+    const cases: [vscode.Uri, number, WaveformBackendLauncher | undefined][] = [
+      [uriFor('/data/d.lxt'), 1024, launcher()],
+      [uriFor('/data/e.lxt2'), 1024, launcher()],
+      [uriFor('/data/f.fsdb'), 1024, launcher()],
+      [uriFor('/data/g.fst'), 0, launcher()],
+      [uriFor('/data/h.fst', 'vscode-remote'), 1024, launcher()],
+      [uriFor('/data/i.fst'), 1024, undefined],
+      [uriFor('/data/j.fst'), 1024, launcher({ available: false, reason: 'not_packaged' })],
+      [uriFor('/data/k.fst'), 1024, launcher({ available: false, reason: 'platform' })],
+    ];
+    for (const [uri, size, backend] of cases) {
+      sizes.byPath.set(uri.path, size);
+      const document = await provider(backend).openCustomDocument(uri);
+      expect(document.backendExecutable, uri.path).toBeUndefined();
+    }
+  });
+
+  it('opens a file too large for bytes when the backend serves it, and refuses it otherwise', async () => {
+    sizes.byPath.set('/data/huge.fst', 20 * GiB);
+    const served = await provider(launcher()).openCustomDocument(uriFor('/data/huge.fst'));
+    expect(served.plan.mode).toBe('refused');
+    expect(served.byteSource).toBeDefined();
+    const refused = await provider().openCustomDocument(uriFor('/data/huge.fst'));
+    expect(refused.byteSource).toBeUndefined();
+  });
+});
+
+describe('a tab the backend serves', () => {
+  it('starts one process, posts the open envelope instead of bytes, and relays frames both ways', async () => {
+    const backend = launcher();
+    const { panel, receive, posted, dispose } = fakePanel();
+    provider(backend).resolveCustomEditor(documentFor('huge.fst', 20 * GiB, EXECUTABLE), panel);
+    expect(panel.webview.html).toBe('');
+    receive(firstFrame(1));
+    await settle();
+    expect(backend.started).toEqual([EXECUTABLE]);
+    expect(kinds(posted)).toContain(OPEN_WAVEFORM_BACKEND_KIND);
+    expect(kinds(posted)).not.toContain(OPEN_WAVEFORM_KIND);
+    expect(posted.some((p) => p.envelope?.kind === 'crux.open_waveform_chunk')).toBe(false);
+    const open = posted.find((p) => p.envelope?.kind === OPEN_WAVEFORM_BACKEND_KIND);
+    expect(open?.envelope?.payload).toEqual({ path: '/data/huge.fst', display_name: 'huge.fst' });
+
+    // The app's `open` of this file goes to the process…
+    const json = new TextEncoder().encode(JSON.stringify({ id: 1, op: 'open', path: '/data/huge.fst' }));
+    const frame = new Uint8Array([json.length, 0, 0, 0, ...json]);
+    receive({ type: 'crux.backend', protocol: 1, frame });
+    const process = backend.processes[0];
+    expect(process?.written).toHaveLength(1);
+    // …and the process's frames come back to the app.
+    process?.emit([0x57, 0x43, 0x58, 0x42, 0x00, 0x01, 0x0d, 0x0a, 3, 0, 0, 0, 7, 8, 9]);
+    expect(posted.at(-1)).toEqual({ type: 'crux.backend', protocol: 1, frame: new Uint8Array([7, 8, 9]) });
+
+    dispose();
+    expect(process?.killed).toBe(1);
+  });
+
+  it('sends bytes to an app that does not report the backend', async () => {
+    const backend = launcher();
+    const { panel, receive, posted, dispose } = fakePanel();
+    provider(backend).resolveCustomEditor(documentFor('small.vcd', 64, EXECUTABLE), panel);
+    receive(firstFrame());
+    await settle();
+    expect(backend.started).toEqual([]);
+    expect(kinds(posted)).toContain(OPEN_WAVEFORM_KIND);
+    expect(kinds(posted)).not.toContain(OPEN_WAVEFORM_BACKEND_KIND);
+    dispose();
+  });
+
+  it('sends bytes to an app that reports another protocol major', async () => {
+    const backend = launcher();
+    const { panel, receive, posted, dispose } = fakePanel();
+    provider(backend).resolveCustomEditor(documentFor('small.vcd', 64, EXECUTABLE), panel);
+    receive(firstFrame(2));
+    await settle();
+    expect(backend.started).toEqual([]);
+    expect(kinds(posted)).toContain(OPEN_WAVEFORM_KIND);
+    dispose();
+  });
+
+  it('shows the too-large notice when a file too large for bytes meets an app without the backend', async () => {
+    const backend = launcher();
+    const { panel, receive, posted, dispose } = fakePanel();
+    provider(backend).resolveCustomEditor(documentFor('huge.fst', 20 * GiB, EXECUTABLE), panel);
+    receive(firstFrame(0));
+    await settle();
+    expect(backend.started).toEqual([]);
+    expect(kinds(posted)).not.toContain(OPEN_WAVEFORM_KIND);
+    expect(panel.webview.html).toContain('too large');
+    dispose();
+  });
+
+  it('keeps today’s byte path, and no process, where the install carries no backend', async () => {
+    const { panel, receive, posted, dispose } = fakePanel();
+    provider().resolveCustomEditor(documentFor('small.fst', 64, undefined), panel);
+    receive(firstFrame(1));
+    await settle();
+    expect(kinds(posted)).toContain(OPEN_WAVEFORM_KIND);
+    expect(kinds(posted)).not.toContain(OPEN_WAVEFORM_BACKEND_KIND);
+    dispose();
+  });
+});

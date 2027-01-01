@@ -478,10 +478,15 @@ function bootScript(): string {
     // --- cold start -------------------------------------------------------
     window.addEventListener('flutter-first-frame', function () {
       firstFrameReported = true;
+      // remoteBackend: the backend protocol major the app speaks, from the
+      // global it sets during startup (kHostBridgeCapabilitiesGlobal); 0 for
+      // a payload that predates it, which the host answers with bytes.
+      var caps = window.cruxWaveCruxCapabilities;
       post('first-frame', {
         coldStartMs: Math.round(performance.now() - bootMark),
         views: document.querySelectorAll('flutter-view').length,
-        canvases: document.querySelectorAll('canvas').length
+        canvases: document.querySelectorAll('canvas').length,
+        remoteBackend: caps && typeof caps.remoteBackend === 'number' ? caps.remoteBackend : 0
       });
       var loader = document.getElementById('crux-boot');
       if (loader) loader.remove();

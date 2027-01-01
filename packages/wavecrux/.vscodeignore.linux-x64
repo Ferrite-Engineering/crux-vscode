@@ -1,0 +1,16 @@
+# The linux-x64 platform VSIX: .vscodeignore without `bin/**`, so the
+# backend staged by tool/build-wavecrux-backend.mjs ships. Anything else
+# added to .vscodeignore belongs here too; a test keeps the two in step.
+.vscode/**
+src/**
+test/**
+node_modules/**
+tsconfig.json
+vitest.config.ts
+.vitest-cache/**
+coverage/**
+**/*.ts
+**/*.map
+**/.gitignore
+**/.DS_Store
+.vscodeignore.linux-x64

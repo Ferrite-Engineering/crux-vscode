@@ -37,11 +37,15 @@ import { releaseContextWhenHidden } from './retention';
 import { renderNoticeHtml } from '../webview/notice-html';
 import {
   MAX_OPEN_BYTES,
+  openWaveformBackendFrame,
   planWaveformTransfer,
   streamWaveform,
+  webviewSpeaksBackend,
   type WaveformByteSource,
   type WaveformTransferPlan,
 } from '../webview/open-waveform';
+import { BackendRelay, type BackendProcess } from '../backend/relay';
+import type { BackendLocation } from '../backend/spawn';
 import { handleWebviewMessage, renderWaveCruxWebview, type DiagnosticSink } from '../webview/panel';
 import { hostSessionFrame } from '../webview/host-session';
 import { WebviewValueSource } from '../webview/value-query';
@@ -56,6 +60,18 @@ import type { WebviewSelection } from '../webview/selection-navigation';
 
 /** How long to wait for the app's first frame before posting anyway. */
 export const FIRST_FRAME_WAIT_MS = 30_000;
+
+/**
+ * The formats the backend reads where they are. LXT and LXT2 are converted
+ * to FST by the app itself, so they keep the byte path; FSDB is refused.
+ */
+export const BACKEND_FORMAT_TOKENS: ReadonlySet<string> = new Set(['vcd', 'fst', 'ghw']);
+
+/** Finding and starting the backend (`backend/spawn.ts`), as the provider sees it. */
+export interface WaveformBackendLauncher {
+  locate(): BackendLocation;
+  start(executable: string): BackendProcess;
+}
 
 /** What the provider needs from the extension. */
 export interface WaveformEditorDependencies {
@@ -160,6 +176,15 @@ export interface WaveformEditorDependencies {
   /** Told each stems file the dialog saved, so the stems index loads it now. */
   readonly onStemsSaved?: (uri: vscode.Uri) => void;
   /**
+   * The backend this install carries (the linux-x64 platform package), which
+   * reads a waveform where it lies and sends the viewer only what it asks
+   * for. Optional: without it, or when [WaveformBackendLauncher.locate] finds
+   * none, every waveform takes the byte path.
+   */
+  readonly backend?: WaveformBackendLauncher;
+  /** Told when a tab's backend stopped while the tab was open. */
+  readonly onBackendEnded?: (displayName: string, detail: string) => void;
+  /**
    * Adopt this tab as one the `EDACrux: Generate RTL Stems` command can open
    * the dialog in, and hand back a teardown. Same adoption-stack shape as
    * [adoptHighlightTarget].
@@ -181,6 +206,12 @@ export class WaveformDocument implements vscode.CustomDocument {
     readonly sizeBytes: number,
     readonly plan: WaveformTransferPlan,
     private readonly source: WaveformByteSource | undefined,
+    /**
+     * The backend executable that will serve this file, when this install
+     * carries one and the format is one it reads. The byte [plan] is still
+     * made, for an app that turns out not to speak the backend.
+     */
+    readonly backendExecutable?: string,
   ) {}
 
   /** The tab label and the name the app shows. */
@@ -242,11 +273,27 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       format?.supported === true
         ? planWaveformTransfer(sizeBytes)
         : ({ mode: 'refused', totalBytes: sizeBytes, reason: 'too_large' } as const);
+    const backendExecutable = this.backendFor(uri, format, sizeBytes);
     const source =
-      format?.supported === true && plan.mode !== 'refused'
+      format?.supported === true && (plan.mode !== 'refused' || backendExecutable !== undefined)
         ? await openWaveformByteSource(uri, sizeBytes)
         : undefined;
-    return new WaveformDocument(uri, format, sizeBytes, plan, source);
+    return new WaveformDocument(uri, format, sizeBytes, plan, source, backendExecutable);
+  }
+
+  /**
+   * The backend executable for this file, or `undefined` for the byte path.
+   *
+   * Only for a file on the extension host's own disk (`file:`; under Remote
+   * SSH that is the remote machine), in a format the backend reads, that is
+   * not empty: an empty file keeps its notice.
+   */
+  private backendFor(uri: vscode.Uri, format: WaveformFormat | undefined, sizeBytes: number): string | undefined {
+    if (this.deps.backend === undefined) return undefined;
+    if (uri.scheme !== 'file' || sizeBytes <= 0) return undefined;
+    if (format?.supported !== true || !BACKEND_FORMAT_TOKENS.has(format.token)) return undefined;
+    const location = this.deps.backend.locate();
+    return location.available ? location.executable : undefined;
   }
 
   /**
@@ -263,7 +310,7 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
     this.recordOpen(document);
     this.deps.sink.append(
       `   ${document.displayName}: resolving (${document.format?.token ?? 'unknown'}, ` +
-        `${document.plan.mode})`,
+        `${document.plan.mode}${document.backendExecutable !== undefined ? ', backend available' : ''})`,
     );
 
     const notice = noticeFor(document);
@@ -396,6 +443,18 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
     };
 
     let firstFrame = deferred();
+    // What the app's shim reported at first frame: whether it speaks the
+    // backend. Reset with `firstFrame` when the webview is rebuilt.
+    let firstFrameDetail: Record<string, unknown> | undefined;
+    // The relay to this tab's backend process, while one runs. One process
+    // per tab: the protocol's request ids are the webview client's own, so
+    // two tabs on one process would collide, and a tab's process dies with
+    // the tab.
+    let relay: BackendRelay | undefined;
+    const stopRelay = (): void => {
+      relay?.dispose();
+      relay = undefined;
+    };
     // The ONE `onDidReceiveMessage` listener for this panel. A webview
     // delivers to every registered listener, so a second one would relay
     // each telemetry event twice and split CXP routing across two places.
@@ -426,7 +485,13 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
             terminalTab.selectionChanged(selectedSignalOf(selection));
           }),
         onDiagnostic: (diagnostic) => {
-          if (diagnostic.kind === 'first-frame') firstFrame.resolve();
+          if (diagnostic.kind === 'first-frame') {
+            firstFrameDetail = diagnostic.detail;
+            firstFrame.resolve();
+          }
+        },
+        onBackendMessage: (raw) => {
+          relay?.acceptFromWebview(raw);
         },
       });
     });
@@ -451,6 +516,8 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       crossProbeBridge.close();
       stemsHost?.close();
       releaseStems();
+      // The backend process dies with its tab.
+      stopRelay();
       this.deps.sink.append(`   ${document.displayName}: panel disposed`);
       // Unblocks a transfer that is waiting on a first frame that will now
       // never arrive, so `send` returns instead of holding the descriptor for
@@ -485,17 +552,54 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       await panel.webview.postMessage(hostSessionFrame({ openedFileBefore }));
       const source = document.byteSource;
       if (source === undefined) return;
-      const frames = await streamWaveform(source, {
-        displayName: document.displayName,
-        plan: document.plan,
-        transferId: `${document.uri.toString()}#${Date.now()}`.slice(-64),
-        post: (frame) => panel.webview.postMessage(frame),
-        isCancelled: () => disposed,
-      });
-      this.deps.sink.append(
-        `   ${document.displayName}: ${document.sizeBytes} bytes in ${frames} frame(s) ` +
-          `(${document.plan.mode})`,
-      );
+      const launcher = this.deps.backend;
+      const executable = document.backendExecutable;
+      if (launcher !== undefined && executable !== undefined && webviewSpeaksBackend(firstFrameDetail)) {
+        // The backend path: the file stays where it is, the process beside
+        // it answers what the viewer asks, and only those frames cross.
+        stopRelay();
+        relay = new BackendRelay({
+          process: launcher.start(executable),
+          allowedPath: document.uri.fsPath,
+          post: (message) => panel.webview.postMessage(message),
+          log: (line) => this.deps.sink.append(line),
+          onEnded: (detail) => this.deps.onBackendEnded?.(document.displayName, detail),
+        });
+        await panel.webview.postMessage(
+          openWaveformBackendFrame({ path: document.uri.fsPath, displayName: document.displayName }),
+        );
+        this.deps.sink.append(`   ${document.displayName}: opened through the backend (${executable})`);
+      } else {
+        if (executable !== undefined) {
+          this.deps.sink.append(
+            `   ${document.displayName}: the viewer does not report the backend; sending bytes`,
+          );
+        }
+        if (document.plan.mode === 'refused') {
+          // Only reachable when the backend was planned for a file too large
+          // for bytes and the app cannot use it: the notice the resolve step
+          // would have shown, shown now.
+          const notice = noticeFor(document, { ignoreBackend: true });
+          if (notice !== undefined) {
+            panel.webview.options = { enableScripts: false };
+            panel.webview.html = renderNoticeHtml(notice);
+            this.deps.sink.append(`   ${document.displayName}: ${notice.logLine}`);
+          }
+          load.markFailed();
+          return;
+        }
+        const frames = await streamWaveform(source, {
+          displayName: document.displayName,
+          plan: document.plan,
+          transferId: `${document.uri.toString()}#${Date.now()}`.slice(-64),
+          post: (frame) => panel.webview.postMessage(frame),
+          isCancelled: () => disposed,
+        });
+        this.deps.sink.append(
+          `   ${document.displayName}: ${document.sizeBytes} bytes in ${frames} frame(s) ` +
+            `(${document.plan.mode})`,
+        );
+      }
       // The waveform is on its way, so this panel can now be asked what
       // signals are worth. The app answers the standing query again once its
       // parse finishes — see `HostAnnotationValueService`, which listens to
@@ -545,6 +649,10 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       let released = false;
       panel.onDidChangeViewState(() => {
         if (disposed) return;
+        // A tab the backend serves holds only what it shows, so it keeps its
+        // context: releasing it would restart the process and reopen the
+        // file on every tab switch, for no memory worth having back.
+        if (relay !== undefined && !relay.isEnded) return;
         if (!panel.visible && !released) {
           released = true;
           panel.webview.html = '';
@@ -555,6 +663,8 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
           highlights.close();
           // Nothing is listening for a dialog request until the rebuild.
           releaseStems();
+          // The rebuilt app opens the file again, through a new process.
+          stopRelay();
           // The rebuilt webview is sent the bytes again and answers again.
           load.reset();
           this.deps.sink.append(`   ${document.displayName}: context released (hidden)`);
@@ -565,6 +675,7 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
           // A fresh gate: the rebuilt webview boots from scratch, so the old
           // resolved promise would let the re-send race the new listener.
           firstFrame = deferred();
+          firstFrameDetail = undefined;
           this.deps.sink.append(`   ${document.displayName}: reloading from the open descriptor`);
           void send();
         }
@@ -651,9 +762,16 @@ export function refusalReason(document: WaveformDocument): string {
   return 'unknown';
 }
 
-/** The notice to render instead of the app, or `undefined` to render the app. */
+/**
+ * The notice to render instead of the app, or `undefined` to render the app.
+ *
+ * A file too large for bytes gets no notice when the backend will serve it;
+ * [options.ignoreBackend] asks for the notice anyway, for the app that turned
+ * out not to speak the backend.
+ */
 export function noticeFor(
   document: WaveformDocument,
+  options: { readonly ignoreBackend?: boolean } = {},
 ): { title: string; message: string; logLine: string } | undefined {
   if (document.format !== undefined && !document.format.supported) {
     return {
@@ -669,6 +787,7 @@ export function noticeFor(
     };
   }
   if (document.plan.mode !== 'refused') return undefined;
+  if (document.backendExecutable !== undefined && options.ignoreBackend !== true) return undefined;
   if (document.plan.reason === 'empty') {
     return {
       title: vscode.l10n.t('This waveform is empty'),

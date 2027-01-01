@@ -1,6 +1,11 @@
 # What stays out of the VSIX. `media/wavecrux-web/` is deliberately NOT here:
 # it is the Flutter payload the webview loads, staged by
 # tool/build-wavecrux-web.mjs, and the "package" script refuses to run without it.
+#
+# `bin/**` IS here: it is the Linux x86-64 backend staged by
+# tool/build-wavecrux-backend.mjs, which only the linux-x64 platform VSIX
+# carries. That build uses .vscodeignore.linux-x64, this file without that line;
+# a test keeps the two in step.
 .vscode/**
 src/**
 test/**
@@ -13,3 +18,5 @@ coverage/**
 **/*.map
 **/.gitignore
 **/.DS_Store
+.vscodeignore.linux-x64
+bin/**

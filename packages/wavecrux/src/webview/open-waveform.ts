@@ -182,6 +182,40 @@ export function openWaveformFrame(options: {
 }
 
 /**
+ * Mirrors `kHostBridgeOpenWaveformBackendKind`: "open this file through the
+ * backend the host runs beside it". The bytes stay where they are; the app's
+ * remote backend client asks for the hierarchy and the signals it shows, over
+ * `crux.backend` frames this host relays (`src/backend/relay.ts`).
+ */
+export const OPEN_WAVEFORM_BACKEND_KIND = 'crux.open_waveform_backend';
+
+/** The backend protocol major a payload must report to be sent the backend envelope. */
+export const REMOTE_BACKEND_PROTOCOL_MAJOR = 1;
+
+/** The open-through-the-backend envelope: the file's path where the backend runs, and its name. */
+export function openWaveformBackendFrame(options: {
+  readonly path: string;
+  readonly displayName: string;
+  readonly messageId?: string | undefined;
+}): HostBridgeFrame {
+  return hostBridgeFrame({
+    kind: OPEN_WAVEFORM_BACKEND_KIND,
+    messageId: options.messageId,
+    payload: { path: options.path, display_name: options.displayName },
+  });
+}
+
+/**
+ * Whether the app in the webview can open a file through the backend: its
+ * shim reports the protocol major the app set at startup in the first-frame
+ * diagnostic. A payload that predates the backend reports nothing (or 0),
+ * and gets bytes.
+ */
+export function webviewSpeaksBackend(firstFrameDetail: Record<string, unknown> | undefined): boolean {
+  return firstFrameDetail?.['remoteBackend'] === REMOTE_BACKEND_PROTOCOL_MAJOR;
+}
+
+/**
  * One slice of a chunked transfer.
  *
  * `count`, `total_bytes` and `display_name` ride on every chunk. The receiver

@@ -102,5 +102,6 @@
   "The cursor in {0} is not at {1}. The WaveCrux output says why.": "{0} 中的光标不在 {1}。WaveCrux 输出中说明了原因。",
   "Select a signal in {0} first. WaveCrux moves the cursor through the selected signal.": "请先在 {0} 中选择一个信号。WaveCrux 通过所选信号移动光标。",
   "{0} has no signal or scope named {1}.": "{0} 中没有名为 {1} 的信号或作用域。",
-  "The waveform panel for {0} did not answer.": "{0} 的波形面板没有响应。"
+  "The waveform panel for {0} did not answer.": "{0} 的波形面板没有响应。",
+  "The WaveCrux backend for {0} stopped ({1}). Close the tab and open the file again to restart it.": "{0} 的 WaveCrux 后端已停止（{1}）。要重新启动，请关闭该标签页并再次打开文件。"
 }

@@ -89,6 +89,13 @@ WaveCrux's `host_bridge_web.dart`; do not rename either here without renaming
 it there. A marker mismatch is silent and reports `form_factor: 'web'` forever
 after; a seam mismatch drops every outbound frame.
 
+A third global runs the other way: the app sets
+`window.cruxWaveCruxCapabilities = {remoteBackend: 1}` when its host bridge
+installs, and the shim copies `remoteBackend` into the `flutter-first-frame`
+diagnostic. The extension reads it there to decide whether the app can take a
+file through the remote backend (§6.1); a payload from before the backend has
+no such global and gets bytes.
+
 ### 2.2 `resolveCustomEditor` must not await the webview
 
 VSCode does not build a custom editor's webview content until the provider's
@@ -320,6 +327,45 @@ CI's `package` matrix,
 and the release workflow's `package-wavecrux` job fails loudly rather than
 publishing a VSIX without a viewer (see the comments in
 `.github/workflows/release.yml`).
+
+### 6.1 The remote backend and the linux-x64 platform VSIX
+
+Over Remote SSH the extension host runs on the machine that holds the dump,
+and reading a multi-gigabyte file into the webview is what fails. The
+linux-x64 platform VSIX carries WaveCrux's command-line backend in
+`bin/linux-x64/` (`bin/wavecrux` and `lib/libwellen_ffi.so`). When the
+extension finds it (`src/backend/spawn.ts`: Linux x86-64 only), a `file:`
+document in VCD, FST or GHW opens this way instead of by bytes:
+
+1. The tab's webview reports `remoteBackend: 1` in its first-frame diagnostic.
+2. The extension starts `wavecrux serve --stdio` for that tab, one process per
+   tab, so the webview's request ids need no rewriting.
+3. It posts `crux.open_waveform_backend` with the file's path. The app opens a
+   `RemoteWaveformDataSource` whose frames ride `crux.backend` messages.
+4. `BackendRelay` (`src/backend/relay.ts`) strips the preamble, adds and strips
+   the `u32` length prefix, holds every frame to 16 MiB, and answers two
+   requests itself without forwarding them: `list`, and an `open` of any path
+   but the tab's file. A process that exits, prints text before its preamble
+   or sends an oversized frame ends the connection with a message the app
+   shows, and the extension offers to reopen the tab.
+
+A backend tab keeps its webview context while hidden (the app holds the
+connection), and closing the tab stops the process. The message shapes are
+normative in WaveCrux's `spec/remote-backend/protocol.md` §2.4.
+
+The universal VSIX leaves `bin/**` out (`.vscodeignore`) and keeps the byte
+path everywhere. To build the platform VSIX, build the CLI bundle on a Linux
+x86-64 host with WaveCrux's `tool/build_cli.sh`, then:
+
+```bash
+node tool/build-wavecrux-backend.mjs --bundle <output>/bundle   # checks both files are x86-64 ELF
+pnpm --filter wavecrux run package:linux-x64                    # vsce --target linux-x64
+node tool/build-wavecrux-backend.mjs --clean                    # before the next universal build
+```
+
+`package:linux-x64` uses `.vscodeignore.linux-x64`, which is `.vscodeignore`
+without `bin/**`; `test/backend/packaging.test.ts` keeps the two in step. The
+release workflow does not build the platform VSIX yet.
 
 ---
 
