@@ -333,7 +333,9 @@ publishing a VSIX without a viewer (see the comments in
 Over Remote SSH the extension host runs on the machine that holds the dump,
 and reading a multi-gigabyte file into the webview is what fails. The
 linux-x64 platform VSIX carries WaveCrux's command-line backend in
-`bin/linux-x64/` (`bin/wavecrux` and `lib/libwellen_ffi.so`). When the
+`bin/linux-x64/` (`bin/wavecrux` and all of the bundle's `lib/`: on Linux the
+executable only loads the compiled program from `lib/libdartaotwavecrux.so`,
+beside `lib/libwellen_ffi.so`). When the
 extension finds it (`src/backend/spawn.ts`: Linux x86-64 only), a `file:`
 document in VCD, FST or GHW opens this way instead of by bytes:
 
@@ -361,17 +363,25 @@ normative in WaveCrux's `spec/remote-backend/protocol.md` §2.4.
 
 The universal VSIX leaves `bin/**` out (`.vscodeignore`) and keeps the byte
 path everywhere. To build the platform VSIX, build the CLI bundle on a Linux
-x86-64 host with WaveCrux's `tool/build_cli.sh`, then:
+x86-64 host with docker. `tool/build-wavecrux-cli-el8.sh <wavecrux checkout>`
+runs WaveCrux's `tool/build_cli.sh` in a Rocky Linux 8 container, so the
+backend needs no newer glibc than 2.28. Then:
 
 ```bash
-node tool/build-wavecrux-backend.mjs --bundle <output>/bundle   # checks both files are x86-64 ELF
+node tool/build-wavecrux-backend.mjs --bundle <checkout>/build/cli/bundle   # checks each file is x86-64 ELF
 pnpm --filter wavecrux run package:linux-x64                    # vsce --target linux-x64
 node tool/build-wavecrux-backend.mjs --clean                    # before the next universal build
 ```
 
 `package:linux-x64` uses `.vscodeignore.linux-x64`, which is `.vscodeignore`
-without `bin/**`; `test/backend/packaging.test.ts` keeps the two in step. The
-release workflow does not build the platform VSIX yet.
+without `bin/**`; `test/backend/packaging.test.ts` keeps the two in step.
+
+The release workflow does the same: `wavecrux-backend` builds the bundle at
+the WaveCrux ref of the web payload, `package-wavecrux` packages both VSIX
+files and checks their contents (`tool/check-wavecrux-vsix.sh`), and
+`publish-wavecrux` publishes both. ci.yml's `remote-backend` job builds and
+stages the bundle the same way, against WaveCrux's `main`, and drives the relay
+against it (`packages/wavecrux/test-cli/`, its own vitest config).
 
 ---
 

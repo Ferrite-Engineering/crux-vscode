@@ -76,3 +76,32 @@ test('the CXP interop job runs the crux_cxp cross-runs and may not skip them', (
     'every vitest run in the interop job may not skip',
   );
 });
+
+test('the remote backend job drives the relay against a CLI built as the release builds it', () => {
+  const ci = jobs(read('ci.yml')).find((job) => job.id === 'remote-backend');
+  assert.ok(ci, 'ci.yml has a remote-backend job');
+  assert.match(ci.body, /tool\/build-wavecrux-cli-el8\.sh \.ci\/wavecrux/);
+  assert.match(ci.body, /tool\/build-wavecrux-backend\.mjs --bundle /);
+  assert.match(ci.body, /CRUX_WAVECRUX_CLI: .*packages\/wavecrux\/bin\/linux-x64\/bin\/wavecrux$/m);
+  assert.match(ci.body, /vitest run --config vitest\.cli\.config\.ts test-cli\/relay-cli\.test\.ts/);
+});
+
+test('the release packages and publishes both WaveCrux VSIX files', () => {
+  const release = jobs(read('release.yml'));
+  const body = (id) => {
+    const job = release.find((j) => j.id === id);
+    assert.ok(job, `release.yml has a ${id} job`);
+    return job.body;
+  };
+  assert.match(body('wavecrux-backend'), /tool\/build-wavecrux-cli-el8\.sh open-core\/wavecrux/);
+  const pack = body('package-wavecrux');
+  assert.match(pack, /needs: \[[^\]]*wavecrux-backend\]/);
+  const order = ['run package\n', 'build-wavecrux-backend.mjs --bundle', 'run package:linux-x64', 'check-wavecrux-vsix.sh'];
+  const at = order.map((step) => pack.indexOf(step.replace('\\n', '\n')));
+  assert.ok(at.every((i) => i >= 0), `every packaging step is there: ${at}`);
+  assert.deepEqual(at, [...at].sort((a, b) => a - b), 'the universal VSIX is packaged before the backend is staged');
+  const publish = body('publish-wavecrux');
+  assert.match(publish, /vsce publish --packagePath "\$VSIX" "\$VSIX_LINUX" --pat/);
+  assert.match(publish, /ovsx publish "\$VSIX" --pat/);
+  assert.match(publish, /ovsx publish "\$VSIX_LINUX" --target linux-x64 --pat/);
+});

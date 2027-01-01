@@ -48,6 +48,12 @@ claiming to draw a nicer square wave. The claim is everything above.
   high-contrast theme does not produce an unreadable trace.
 - **Large files stream.** Bytes reach the viewer in 4 MiB chunks rather than as
   one allocation, with a 256 MiB ceiling. Cold start measured at 246–406 ms.
+- **Remote SSH reads the dump where it lies.** On a Linux x86-64 host with
+  glibc 2.28 or newer (RHEL 8 onwards), VS Code installs the Linux build of the
+  extension, which carries a reader that runs on that host. VCD, FST and GHW
+  files are read there and only what the viewer draws crosses the connection,
+  so the 256 MiB ceiling does not apply to them. The same goes for WSL, dev
+  containers and VS Code on a Linux desktop.
 - **RTL value annotation** — *the feature that is better here than on the
   desktop.* Turn it on and signal values from the waveform render as inline
   decorations in your own Verilog/VHDL, following the waveform cursor. The

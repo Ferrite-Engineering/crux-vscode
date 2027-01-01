@@ -14,7 +14,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { BackendProcess } from './relay';
 
-/** The bundle's place inside the extension: `bin/wavecrux` and `lib/libwellen_ffi.so`. */
+/** The bundle's place inside the extension: `bin/wavecrux` and the `lib/` it loads from. */
 export const BACKEND_BUNDLE_DIRECTORY = ['bin', 'linux-x64'] as const;
 
 /** The executable inside the bundle. */

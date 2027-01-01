@@ -4,9 +4,11 @@
 .vscode/**
 src/**
 test/**
+test-cli/**
 node_modules/**
 tsconfig.json
 vitest.config.ts
+vitest.cli.config.ts
 .vitest-cache/**
 coverage/**
 **/*.ts
