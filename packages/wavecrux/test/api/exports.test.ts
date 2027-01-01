@@ -17,6 +17,7 @@ import { Uri } from 'vscode';
 import { activate, type WaveCruxExports } from '../../src/extension';
 import { WAVECRUX_API_COMMANDS } from '../../src/api/types';
 import { WaveformDocument, type WaveformEditorProvider } from '../../src/editor/waveform-editor';
+import { RELEASE_CONTEXT_ABOVE_BYTES } from '../../src/editor/retention';
 import { FSDB_FORMAT, SUPPORTED_WAVEFORM_FORMATS, WAVEFORM_VIEW_TYPE } from '../../src/formats';
 import { CXP_MESSAGE_TYPE } from '../../src/webview/panel';
 import type * as panelModule from '../../src/webview/panel';
@@ -476,6 +477,126 @@ describe('a waveform tab, driven through the exports', () => {
       uri,
       detail: 'WaveCrux does not act on "crux.wcp_command" over the editor-host bridge',
     });
+    dispose();
+  });
+
+  it('forgets a released context’s state while the tab is hidden, and brings the tab forward for a call', async () => {
+    // The app's side: every open it is sent is acknowledged, and a
+    // request_highlight is honoured.
+    const app = (frame: PostedFrame, reply: (message: unknown) => void): void => {
+      const envelope = frame.envelope;
+      if (envelope?.kind === OPEN_WAVEFORM_KIND) {
+        reply(cxpFrame('request_open_artifact_ack', { in_reply_to: envelope.message_id, honored: true }));
+      } else if (envelope?.kind === 'request_highlight') {
+        reply(cxpFrame('request_highlight_ack', { in_reply_to: envelope.message_id, honored: true }));
+      }
+    };
+    const { panel, receive, posted, dispose } = fakePanel(app);
+    // A panel VS Code can hide and show: the view-state listeners run on
+    // each change, and a reveal shows it, after which the rebuilt webview
+    // boots and reports its first frame.
+    const viewState: (() => void)[] = [];
+    const reveals: unknown[][] = [];
+    const mutable = panel as unknown as {
+      visible: boolean;
+      active: boolean;
+      onDidChangeViewState: (listener: (event: unknown) => void) => { dispose: () => void };
+      reveal: (...args: unknown[]) => void;
+    };
+    const setVisible = (visible: boolean): void => {
+      mutable.visible = visible;
+      mutable.active = visible;
+      for (const listener of viewState) listener();
+    };
+    mutable.onDidChangeViewState = (listener) => {
+      viewState.push(() => listener({ webviewPanel: panel }));
+      return { dispose: () => undefined };
+    };
+    mutable.reveal = (...args) => {
+      reveals.push(args);
+      if (mutable.visible) return;
+      setVisible(true);
+      setImmediate(() => receive({ type: DIAGNOSTIC_MESSAGE_TYPE, kind: 'first-frame', atMs: 5, detail: {} }));
+    };
+    const opens = (): number => posted.filter((frame) => frame.envelope?.kind === OPEN_WAVEFORM_KIND).length;
+    const turns = async (count: number): Promise<void> => {
+      for (let turn = 0; turn < count; turn++) await new Promise((resolve) => setImmediate(resolve));
+    };
+
+    const fst = SUPPORTED_WAVEFORM_FORMATS.find((format) => format.token === 'fst');
+    const bytes = new Uint8Array(16);
+    const source = {
+      totalBytes: bytes.byteLength,
+      read: (offset: number, length: number) => Promise.resolve(bytes.subarray(offset, offset + length)),
+      dispose: () => undefined,
+    };
+    const uri = { scheme: 'file', path: '/w/big.fst', fsPath: '/w/big.fst', toString: () => 'file:///w/big.fst' };
+    // Large enough that a hidden tab's webview is torn down; the bytes sent
+    // are the stand-in's.
+    const document = new WaveformDocument(
+      uri as unknown as vscode.Uri,
+      fst,
+      RELEASE_CONTEXT_ABOVE_BYTES + 1,
+      { mode: 'single', totalBytes: bytes.byteLength },
+      source,
+    );
+    const opened: unknown[] = [];
+    const cursors: unknown[] = [];
+    exports.viewer.onDidOpenDocument((event) => opened.push(event.uri));
+    exports.viewer.onDidMoveCursor((event) => cursors.push(event.time));
+    provider.resolveCustomEditor(document, panel);
+    receive({ type: DIAGNOSTIC_MESSAGE_TYPE, kind: 'first-frame', atMs: 5, detail: {} });
+    for (let turn = 0; turn < 50 && exports.viewer.getViewerState({ uri: '/w/big.fst' })?.loaded !== true; turn++) {
+      await turns(1);
+    }
+    expect(opened).toEqual([uri]);
+    receive(
+      cxpFrame('notify_selection', {
+        elements: [{ kind: 'signal', path: 'tb.a' }],
+        metadata: { 'wavecrux.cursor_time_fs': 12345 },
+      }),
+    );
+    receive(cxpFrame('crux.item_added', { paths: ['tb.a'], count: 1, displayed: ['tb.a'] }));
+    expect(exports.viewer.getViewerState({ uri: '/w/big.fst' })).toMatchObject({
+      loaded: true,
+      selectedSignal: { kind: 'signal', path: 'tb.a' },
+      cursor: { time: '12345' },
+      displayedSignals: ['tb.a'],
+    });
+    expect(cursors).toEqual(['12345']);
+
+    // Hidden: the webview is torn down, and the state says what the rebuilt
+    // viewer will have, which is nothing yet.
+    setVisible(false);
+    expect(panel.webview.html).toBe('');
+    expect(exports.viewer.getViewerState({ uri: '/w/big.fst' })).toEqual({
+      uri,
+      fileName: 'big.fst',
+      format: 'fst',
+      loaded: false,
+    });
+
+    // A call on the hidden tab brings it forward, focus kept, and is
+    // answered by the rebuilt viewer once it has opened the waveform again,
+    // not after the load timeout.
+    const sentBefore = opens();
+    expect(await exports.viewer.addSignals({ uri: '/w/big.fst', paths: ['tb.b'] })).toEqual({
+      outcome: 'done',
+      uri,
+      results: [{ path: 'tb.b', outcome: 'shown', exact: false }],
+    });
+    expect(reveals).toEqual([[undefined, true]]);
+    expect(opens()).toBe(sentBefore + 1);
+    // One open per tab, however often its context is rebuilt.
+    expect(opened).toEqual([uri]);
+    // The rebuilt viewer's cursor starts over: reporting the old ticks is a move.
+    receive(
+      cxpFrame('notify_selection', {
+        elements: [{ kind: 'signal', path: 'tb.b' }],
+        metadata: { 'wavecrux.cursor_time_fs': 12345 },
+      }),
+    );
+    expect(cursors).toEqual(['12345', '12345']);
     dispose();
   });
 

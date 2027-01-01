@@ -1232,8 +1232,12 @@ Other extensions drive the WaveCrux viewer through `exports.viewer` and nine
   dump's timescale, since only it knows it. Its `crux.item_added` /
   `crux.item_removed` notices (paths, count, and the whole displayed list up
   to 4096 rows) become `onDidAddSignal` / `onDidRemoveSignal` and the state's
-  `displayedSignals`; a context release clears the list until the rebuilt
-  app reports one. A payload from before the relay answers `error_response`
+  `displayedSignals`. A context release (`retention.ts`) calls the handle's
+  `contextReleased()`: the state drops `loaded`, the cursor, the selection
+  (the terminal tab's too) and the list until the rebuilt app reports them,
+  with no event and no second `onDidOpenDocument`; a call on the released tab
+  reveals it (`preserveFocus`) before waiting on the load watch, since only a
+  shown tab rebuilds. A payload from before the relay answers `error_response`
   `unknown_kind`, which every call reports as `not-answered` with that
   reason (`unansweredDetailOf`); the release stages the payload from the
   WaveCrux tag `WAVECRUX_REF` names, so the extension and the payload move

@@ -427,6 +427,8 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       selectedSignal: terminalTab.target.selectedSignal,
       noteSelected: terminalTab.target.noteSelected,
       wcp,
+      // Focus stays where it is, as `openDocument` leaves it by default.
+      reveal: () => panel.reveal(undefined, true),
     });
     if (panel.active) {
       terminal?.activate();
@@ -728,8 +730,13 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
           // that no longer has a message listener.
           highlights.close();
           wcp.close();
-          // The rebuilt viewer reports its own list; until then there is none.
-          viewerTab?.itemsChanged({ added: false, paths: [], count: 0 });
+          // The rebuilt app has forgotten everything it was told: its cursor
+          // starts over, nothing is selected, it reports its own list, and
+          // the waveform is not open in it until it answers again. The API's
+          // state and the terminal's selected signal say so now, not what the
+          // old webview had.
+          viewerTab?.contextReleased();
+          terminalTab.selectionChanged(undefined);
           // Nothing is listening for a dialog request until the rebuild.
           releaseStems();
           // The rebuilt app opens the file again, through a new process.

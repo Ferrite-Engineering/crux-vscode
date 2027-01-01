@@ -77,6 +77,13 @@ export interface ViewerTab<U> {
   readonly noteSelected: (element: ViewerElement) => void;
   /** The tab's WCP relay (`crux.wcp_command`). */
   readonly wcp: { request(request: WcpRelayRequest): Promise<WcpRelayAnswer> };
+  /**
+   * Bring the tab forward, keeping focus where it is. A tab whose context was
+   * released while hidden rebuilds only once it is shown, so a call on it
+   * shows it rather than waiting out the load timeout on a webview that is
+   * not there. Absent for a tab that is never released.
+   */
+  readonly reveal?: () => void;
 }
 
 /** Handed back to the editor when it adopts a tab. */
@@ -89,6 +96,14 @@ export interface ViewerTabHandle {
   selectionChanged(selection: WebviewSelection): void;
   /** The app announced signals added to or removed from the viewer. */
   itemsChanged(notice: ItemNotice): void;
+  /**
+   * The tab's webview was torn down while hidden. The app rebuilt when the
+   * tab is shown again starts with no cursor, selection or displayed list and
+   * has not opened the waveform yet, so the state stops reporting what the
+   * old one had. No event: nothing the user did changed. The tab's open is
+   * still the one already reported, so the rebuilt app's answer reports none.
+   */
+  contextReleased(): void;
   /** The tab closed. */
   release(): void;
 }
@@ -114,6 +129,8 @@ interface TabRecord<U> {
   readonly key: string;
   loaded: boolean;
   announcedOpen: boolean;
+  /** The webview is torn down until the tab is shown again and the rebuilt app answers the open. */
+  released: boolean;
   /** The elements of the last selection announced or made through the API. */
   lastElements: readonly ViewerElement[];
   /** The cursor ticks last announced by the viewer, as text. */
@@ -345,6 +362,7 @@ export class WaveCruxViewerService<U> {
       key: this.options.keyOf(tab.uri),
       loaded: false,
       announcedOpen: false,
+      released: false,
       lastElements: [],
       lastCursorTicks: undefined,
       cursor: undefined,
@@ -362,6 +380,7 @@ export class WaveCruxViewerService<U> {
       },
       loaded: (honored) => {
         record.loaded = honored;
+        record.released = false;
         if (honored && !record.announcedOpen) {
           record.announcedOpen = true;
           this.openEvents.emit({ uri: tab.uri });
@@ -373,6 +392,14 @@ export class WaveCruxViewerService<U> {
         if (notice.count === 0) return;
         const event = { uri: tab.uri, paths: notice.paths, count: notice.count };
         (notice.added ? this.addEvents : this.removeEvents).emit(event);
+      },
+      contextReleased: () => {
+        record.released = true;
+        record.loaded = false;
+        record.cursor = undefined;
+        record.lastCursorTicks = undefined;
+        record.lastElements = [];
+        record.displayed = undefined;
       },
       release: () => {
         const index = this.records.indexOf(record);
@@ -518,10 +545,15 @@ export class WaveCruxViewerService<U> {
     };
   }
 
-  /** Wait for the tab's waveform; `undefined` when it opened. */
+  /**
+   * Wait for the tab's waveform; `undefined` when it opened. A tab whose
+   * context was released is brought forward first, which rebuilds it, as a
+   * terminal link does before it acts.
+   */
   private async loadedOrWhy(
     record: TabRecord<U>,
   ): Promise<{ readonly outcome: 'load-failed' | 'not-answered'; readonly uri: U } | undefined> {
+    if (record.released) record.tab.reveal?.();
     const state = await record.tab.load.wait(this.timeoutMs);
     if (state === 'loaded') return undefined;
     return { outcome: state === 'failed' ? 'load-failed' : 'not-answered', uri: record.tab.uri };

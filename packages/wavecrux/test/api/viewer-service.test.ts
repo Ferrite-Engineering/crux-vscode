@@ -989,12 +989,54 @@ describe('events', () => {
     // Past the app's bound the list is not reported, and the state says nothing rather than something stale.
     handle.itemsChanged({ added: true, paths: ['top.c'], count: 5000 });
     expect(viewer.api().getViewerState()?.displayedSignals).toBeUndefined();
+    handle.itemsChanged({ added: true, paths: ['top.c'], count: 1, displayed: ['top.c'] });
+    expect(viewer.api().getViewerState()?.displayedSignals).toEqual(['top.c']);
     // A context release: no list until the rebuilt viewer reports one, and no event.
-    handle.itemsChanged({ added: false, paths: [], count: 0 });
+    handle.contextReleased();
+    expect(viewer.api().getViewerState()?.displayedSignals).toBeUndefined();
     expect(removed).toHaveLength(1);
+    expect(added).toHaveLength(3);
     viewer.dispose();
     handle.itemsChanged({ added: true, paths: ['top.d'], count: 1, displayed: ['top.d'] });
-    expect(added).toHaveLength(2);
+    expect(added).toHaveLength(3);
+  });
+
+  it('forgets what a released context held, without events, and hears the rebuilt viewer afresh', () => {
+    const viewer = service();
+    const tab = fakeTab('/w/big.fst');
+    const handle = viewer.adopt(tab.tab);
+    const events: string[] = [];
+    viewer.api().onDidOpenDocument(() => events.push('open'));
+    viewer.api().onDidChangeSelection(() => events.push('selection'));
+    viewer.api().onDidMoveCursor((event) => events.push(`cursor ${event.time}`));
+    viewer.api().onDidRemoveSignal(() => events.push('removed'));
+    handle.loaded(true);
+    handle.selectionChanged(selection([{ kind: 'signal', path: 'top.a' }], 12345));
+    handle.itemsChanged({ added: true, paths: ['top.a'], count: 1, displayed: ['top.a'] });
+    // The terminal tab's selection, which the editor shares with the API.
+    tab.selected = { kind: 'signal', path: 'top.a' };
+    expect(viewer.api().getViewerState()).toMatchObject({ loaded: true, cursor: { time: '12345' } });
+    events.length = 0;
+
+    // The webview is torn down; the editor clears the shared selection with it.
+    handle.contextReleased();
+    tab.selected = undefined;
+    expect(viewer.api().getViewerState()).toEqual({
+      uri: uriOf('/w/big.fst'),
+      fileName: 'big.fst',
+      format: 'fst',
+      loaded: false,
+    });
+    expect(events).toEqual([]);
+
+    // The rebuilt app answers the open again: no second open event.
+    handle.loaded(true);
+    expect(events).toEqual([]);
+    expect(viewer.api().getViewerState()?.loaded).toBe(true);
+    // Its cursor starts over, so a report of the old ticks is a real move,
+    // and the same selection as before is a new one.
+    handle.selectionChanged(selection([{ kind: 'signal', path: 'top.a' }], 12345));
+    expect(events).toEqual(['selection', 'cursor 12345']);
   });
 
   it('keeps one throwing listener from stopping the others, ignores a non-function, and stops on dispose', () => {
@@ -1010,6 +1052,92 @@ describe('events', () => {
     subscription.dispose();
     handle.selectionChanged(selection([{ kind: 'signal', path: 'top.b' }]));
     expect(heard).toEqual(['top.a']);
+  });
+});
+
+describe('a tab whose context was released', () => {
+  /**
+   * A tab whose webview is torn down while hidden: its load watch answers
+   * only once the tab is shown again and the rebuilt app acknowledges the
+   * open, as `WaveformLoadWatch` after `reset()` does; otherwise the wait
+   * runs out.
+   */
+  function releasedTab(): { fake: FakeTab; tab: ViewerTab<FakeUri>; reveals: number[]; hide: () => void } {
+    const fake = fakeTab('/w/big.fst');
+    const reveals: number[] = [];
+    let shown: (() => void) | undefined;
+    let visible = true;
+    const tab: ViewerTab<FakeUri> = {
+      ...fake.tab,
+      load: {
+        wait: (timeoutMs) =>
+          visible
+            ? Promise.resolve('loaded')
+            : new Promise<WaveformLoadState>((resolve) => {
+                const timer = setTimeout(() => resolve('timeout'), timeoutMs ?? 0);
+                shown = () => {
+                  clearTimeout(timer);
+                  resolve('loaded');
+                };
+              }),
+      },
+      // Shown again, the tab rebuilds and the app acknowledges the open.
+      reveal: () => {
+        reveals.push(1);
+        visible = true;
+        shown?.();
+      },
+    };
+    return { fake, tab, reveals, hide: () => (visible = false) };
+  }
+
+  it('brings the tab forward to reload it, and answers from the rebuilt viewer', async () => {
+    const viewer = service();
+    const { fake, tab, reveals, hide } = releasedTab();
+    const handle = viewer.adopt(tab);
+    handle.loaded(true);
+    fake.answers.push({ outcome: 'honored' });
+    expect(await viewer.api().addSignals({ paths: ['top.a'] })).toMatchObject({ outcome: 'done' });
+    // A loaded tab is not brought forward.
+    expect(reveals).toEqual([]);
+
+    hide();
+    handle.contextReleased();
+    expect(viewer.api().getViewerState()?.loaded).toBe(false);
+    fake.answers.push({ outcome: 'honored' });
+    const added = viewer.api().addSignals({ paths: ['top.b'] });
+    expect(reveals).toEqual([1]);
+    handle.loaded(true);
+    expect(await added).toEqual({
+      outcome: 'done',
+      uri: uriOf('/w/big.fst'),
+      results: [{ path: 'top.b', outcome: 'shown', exact: false }],
+    });
+    // Shown again and loaded: the next call does not bring it forward.
+    fake.answers.push({ outcome: 'honored' });
+    await viewer.api().addSignals({ paths: ['top.c'] });
+    expect(reveals).toEqual([1]);
+  });
+
+  it('brings it forward for every call that waits on the waveform', async () => {
+    const calls: [string, (api: ReturnType<WaveCruxViewerService<FakeUri>['api']>) => Promise<unknown>][] = [
+      ['addSignals', (api) => api.addSignals({ paths: ['top.a'] })],
+      ['setCursor', (api) => api.setCursor({ time: '5' })],
+      ['getValuesAtCursor', (api) => api.getValuesAtCursor({ paths: ['top.a'] })],
+      ['removeSignals', (api) => api.removeSignals({ paths: ['top.a'] })],
+      ['getValuesAtTime', (api) => api.getValuesAtTime({ time: '5', paths: ['top.a'] })],
+      ['loadViewerState', (api) => api.loadViewerState({ state: { displayedSignals: [] } })],
+    ];
+    for (const [name, call] of calls) {
+      const viewer = service();
+      const { tab, reveals, hide } = releasedTab();
+      const handle = viewer.adopt(tab);
+      handle.loaded(true);
+      hide();
+      handle.contextReleased();
+      await call(viewer.api());
+      expect(reveals, name).toEqual([1]);
+    }
   });
 });
 
