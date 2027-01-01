@@ -148,9 +148,11 @@ While a waveform is open, a simulator's log in the terminal links into it:
   the waveform's own timescale, so a log printed in a different time unit (a
   UVM log in ns over a dump in ps) needs the unit written out.
 - A signal name (`top.u_core.alu.result`) adds the signal to the waveform and
-  selects it. Scope names are not links yet. Only names the open waveform holds
-  are links, so ordinary dotted text stays plain. Names are read for `.vcd` files; for
-  `.fst`, `.ghw` and `.lxt` a time is a link and a name is not.
+  selects it. A scope name (`top.u_core`) shows the scope in the signal tree,
+  selected, and adds nothing. Only names the open waveform holds are links, so
+  ordinary dotted text stays plain, in every waveform format.
+- The timestamp that heads a cocotb log line is a time in every form the
+  desktop app reads, a bare tick count and `ms` or `s` included.
 
 With several waveforms open, the one you used last is the one that moves. With
 none open, nothing in the terminal is a link.

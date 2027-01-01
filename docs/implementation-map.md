@@ -1130,25 +1130,33 @@ open.
   fraction with no unit, a number inside a word, a URL, an address or a
   `key=value` is not a time. The time goes to the app in the link `t` grammar.
 - *Names*: a dotted name is a link only when the open dump's hierarchy holds
-  exactly that name (a bit select falls back to the bare name). The hierarchy
-  is read from the VCD header on the open descriptor (`vcd-hierarchy.ts`,
-  bounded, never the whole file). FST, GHW and LXT headers are compressed
-  binary and the app owns their hierarchy, which the bridge cannot be asked, so
-  for them no name is a link and a time still is.
+  exactly that name (a bit select falls back to the bare name). For a VCD the
+  hierarchy is read from the header on the open descriptor
+  (`vcd-hierarchy.ts`, bounded, never the whole file). FST, GHW and LXT headers
+  are compressed binary, so for them the app is asked: the line's candidate
+  names (`hierarchyCandidates`, at most 256) go in one relayed
+  `wavecrux.lookupNames` (`crux.wcp_command`, see 6k), which answers
+  `variable` or `scope` per name it has. Nothing is asked for a line with no
+  dotted name, or while the waveform is still loading, and a viewer that does
+  not take the question leaves the names plain.
 - *Click* (`terminal-targets.ts`): the last active waveform tab, or the last
   opened before any was active. A variable is a `request_highlight` for a
   `signal` (added and selected, and recorded as the tab's selected signal,
   because the app does not announce a selection it made for a peer). A time is
   the app's own WCP `set_cursor`, relayed (`crux.wcp_command` with `time`, see
-  6k): the cursor moves on its own and the selection stays. A scope is not
-  offered: the app's `scope` highlight adds every signal under it and reveals
-  nothing in the tree (NEXT-crux-vscode-21-5). A bare `@` number is ticks of the
+  6k): the cursor moves on its own and the selection stays. A scope is the
+  relayed `wavecrux.revealScope`, which shows and selects it in the signal tree
+  and adds nothing (a `scope` `request_highlight` would add every signal under
+  it). A bare `@` number is ticks of the
   dump's timescale, so a log in another unit (UVM in ns over a ps dump) needs
   its unit written. A `wavecrux://` link with a time and no signal moves the
   cursor the same way (`placeWaveCruxLink`, once its tab has loaded).
-- Not ported: the desktop app's cocotb log correlation parsing lives in the app
-  and has no TypeScript counterpart; the two surfaces read a log with their own
-  patterns until a shared one exists.
+- *cocotb logs*: the timestamp heading a cocotb line counts as a time with no
+  unit or in `ms`/`s` too (capital severity and a logger after it). The desktop
+  app parses cocotb logs in Dart and this provider in TypeScript; one corpus of
+  log lines with hand-derived answers, in WaveCrux
+  (`test/fixtures/cocotb/shared_corpus.json`), holds both to the same reading
+  (`test/links/cocotb-corpus.test.ts`, run by CI's interop job).
 
 **Forks.** The URI handler is VS Code's extension API, so a fork that keeps it
 routes `<its scheme>://ferrite-engineering.<product>/…` to the extension. The

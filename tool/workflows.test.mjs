@@ -63,6 +63,8 @@ test('the CXP interop job runs the crux_cxp cross-runs and may not skip them', (
   assert.match(interop.body, /CRUX_SHARED_DIR: /);
   assert.match(interop.body, /test\/cxp\/dart-interop\.test\.ts/);
   assert.match(interop.body, /test\/cxp\/design-id-conformance\.test\.ts/);
+  assert.match(interop.body, /WAVECRUX_DIR: /);
+  assert.match(interop.body, /pnpm --filter wavecrux exec vitest run test\/links\/cocotb-corpus\.test\.ts/);
   assert.match(
     interop.body,
     /pnpm --filter wavecrux exec vitest run test\/links\/time-corpus\.test\.ts/,

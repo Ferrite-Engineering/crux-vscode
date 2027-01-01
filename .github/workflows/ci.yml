@@ -85,12 +85,13 @@ jobs:
       # job below runs instead; 1 needs a live desktop peer). The floor sits
       # 0.5% under the count. A change that adds tests raises it once this job
       # has measured the new count; only a change that deletes tests on
-      # purpose lowers it. The ceiling is 26: the WaveCrux link's time-grammar
+      # purpose lowers it. The ceiling is 27: the WaveCrux link's time-grammar
       # corpus (packages/wavecrux/test/links/time-corpus.test.ts) needs the
-      # crux-shared checkout this job lacks and skips as one test; the CXP
-      # interop job runs it.
+      # crux-shared checkout this job lacks, and the cocotb log corpus
+      # (packages/wavecrux/test/links/cocotb-corpus.test.ts) a WaveCrux one;
+      # each skips as one test, and the CXP interop job runs both.
       MIN_TESTS: "1872"
-      MAX_SKIPPED: "26"
+      MAX_SKIPPED: "27"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -150,6 +151,14 @@ jobs:
           persist-credentials: false
       # crux-shared is one pub workspace with Flutter packages in it, so its
       # `pub get` needs the Flutter SDK, which also puts `dart` on PATH.
+      # The cocotb log corpus lives with the desktop app's parser, which reads
+      # it too.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Ferrite-Engineering/wavecrux
+          path: .ci/wavecrux
+          sparse-checkout: test/fixtures/cocotb
+          persist-credentials: false
       - name: Install Flutter (pinned)
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
@@ -182,6 +191,11 @@ jobs:
           CRUX_SHARED_DIR: ${{ github.workspace }}/.ci/crux-shared
           CRUX_CXP_INTEROP: require
         run: pnpm --filter wavecrux exec vitest run test/links/time-corpus.test.ts
+      - name: The terminal links against WaveCrux's cocotb log corpus
+        env:
+          WAVECRUX_DIR: ${{ github.workspace }}/.ci/wavecrux
+          CRUX_CXP_INTEROP: require
+        run: pnpm --filter wavecrux exec vitest run test/links/cocotb-corpus.test.ts
 
   package:
     name: Package (.vsix)

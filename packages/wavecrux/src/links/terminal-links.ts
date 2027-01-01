@@ -6,13 +6,14 @@
  * answers only while a waveform tab is open in this window, so with none open
  * nothing is underlined and no link is dead. The matching is `sim-text.ts`;
  * what a click does is `terminal-targets.ts`; the dump's names are read from
- * the VCD header in `vcd-hierarchy.ts`.
+ * the VCD header in `vcd-hierarchy.ts`, and for any other format asked of the
+ * app.
  *
  * A Remote SSH window works the same way: the extension host runs beside the
  * terminal and the file.
  */
 import * as vscode from 'vscode';
-import { findHierarchyPaths, findSimulatorTimes } from './sim-text';
+import { findHierarchyPaths, findSimulatorTimes, hierarchyCandidates } from './sim-text';
 import {
   runTerminalAction,
   type TerminalAction,
@@ -24,6 +25,7 @@ import {
 export const waveformTerminalStrings = {
   timeTooltip: (time: string): string => vscode.l10n.t('Move the WaveCrux cursor to {0}', time),
   variableTooltip: (path: string): string => vscode.l10n.t('Add {0} to WaveCrux and select it', path),
+  scopeTooltip: (path: string): string => vscode.l10n.t('Reveal {0} in the WaveCrux signal tree', path),
 };
 
 /** The sentence for [outcome] that needs one, or `undefined`. */
@@ -31,6 +33,7 @@ export function terminalOutcomeMessage(outcome: TerminalOutcome, fileName: strin
   switch (outcome.kind) {
     case 'placed':
     case 'selected':
+    case 'revealed':
       return undefined;
     case 'time-not-exact':
       return vscode.l10n.t(
@@ -91,19 +94,20 @@ export function registerWaveformTerminalLinks(options: {
           ),
         );
       }
-      const hierarchy = await target.hierarchy();
+      // Asked only for a line that holds a dotted name.
+      const candidates = hierarchyCandidates(terminalContext.line);
+      const hierarchy = candidates.length === 0 ? undefined : await target.lookupNames(candidates);
       if (hierarchy !== undefined) {
         for (const name of findHierarchyPaths(terminalContext.line, hierarchy)) {
-          // A scope is not offered: the app's scope highlight adds every
-          // signal under it rather than revealing it in the tree, which a
-          // click on a log line must not do. See NEXT-crux-vscode-21-5.
-          if (name.entry === 'scope') continue;
+          const scope = name.entry === 'scope';
           found.push(
             make(
               name.startIndex,
               name.length,
-              waveformTerminalStrings.variableTooltip(name.path),
-              { kind: 'name', path: name.path },
+              scope
+                ? waveformTerminalStrings.scopeTooltip(name.path)
+                : waveformTerminalStrings.variableTooltip(name.path),
+              { kind: scope ? 'scope' : 'name', path: name.path },
               name.path,
             ),
           );

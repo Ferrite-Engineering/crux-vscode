@@ -99,6 +99,7 @@
   "Stems files": "Stems files",
   "Move the WaveCrux cursor to {0}": "Move the WaveCrux cursor to {0}",
   "Add {0} to WaveCrux and select it": "Add {0} to WaveCrux and select it",
+  "Reveal {0} in the WaveCrux signal tree": "Reveal {0} in the WaveCrux signal tree",
   "The cursor in {0} is not at {1}. The WaveCrux output says why.": "The cursor in {0} is not at {1}. The WaveCrux output says why.",
   "{0} has no signal or scope named {1}.": "{0} has no signal or scope named {1}.",
   "The waveform panel for {0} did not answer.": "The waveform panel for {0} did not answer.",

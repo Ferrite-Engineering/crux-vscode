@@ -34,6 +34,7 @@ function fakeTarget(options: {
       },
     },
     hierarchy: () => Promise.resolve(undefined),
+    lookupNames: () => Promise.resolve(undefined),
     selectedSignal: () => options.selected,
     noteSelected: () => {},
     reveal: () => {},
@@ -75,6 +76,102 @@ describe('WaveformTerminalTab', () => {
     expect(tab.target.selectedSignal()).toEqual({ kind: 'net', path: 'top.clk' });
     tab.selectionChanged(undefined);
     expect(tab.target.selectedSignal()).toBeUndefined();
+  });
+});
+
+/** A tab whose app answers name lookups from [names]. */
+function appTab(options: {
+  readonly formatToken?: string | undefined;
+  readonly names?: Record<string, string>;
+  readonly answer?: WcpRelayAnswer;
+  readonly load?: WaveformLoadState;
+  readonly relayed?: WcpRelayRequest[];
+}): WaveformTerminalTab {
+  return new WaveformTerminalTab({
+    fileName: 'a.fst',
+    formatToken: 'formatToken' in options ? options.formatToken : 'fst',
+    headerSource: { totalBytes: 0, read: () => Promise.resolve(new Uint8Array()) },
+    highlights: { request: () => Promise.resolve({ outcome: 'honored' }) },
+    load: { wait: () => Promise.resolve(options.load ?? 'loaded') },
+    wcp: {
+      request: (request) => {
+        options.relayed?.push(request);
+        return Promise.resolve(options.answer ?? { outcome: 'ok', result: { names: options.names ?? {} } });
+      },
+    },
+    reveal: () => {},
+  });
+}
+
+describe('names of a dump the host cannot read', () => {
+  it('asks the app which of the names the waveform has', async () => {
+    const relayed: WcpRelayRequest[] = [];
+    const tab = appTab({ relayed, names: { 'top.clk': 'variable', 'top.u': 'scope', 'top.odd': 'thing' } });
+    const found = await tab.target.lookupNames(['top.clk', 'top.u', 'top.odd', 'top.nope']);
+    expect(relayed).toEqual([
+      { command: 'wavecrux.lookupNames', data: { names: ['top.clk', 'top.u', 'top.odd', 'top.nope'] } },
+    ]);
+    expect(found?.entry('top.clk')).toBe('variable');
+    expect(found?.entry('top.u')).toBe('scope');
+    expect(found?.entry('top.odd')).toBeUndefined();
+    expect(found?.entry('top.nope')).toBeUndefined();
+  });
+
+  it('asks nothing of a waveform still loading, and says nothing when the app cannot', async () => {
+    const relayed: WcpRelayRequest[] = [];
+    expect(await appTab({ relayed, load: 'timeout' }).target.lookupNames(['top.clk'])).toBeUndefined();
+    expect(relayed).toEqual([]);
+    for (const answer of [
+      { outcome: 'refused', code: 2, detail: 'older viewer' },
+      { outcome: 'unsupported', detail: 'older viewer' },
+      { outcome: 'timeout' },
+      { outcome: 'ok', result: {} },
+    ] as const) {
+      expect(await appTab({ answer }).target.lookupNames(['top.clk'])).toBeUndefined();
+    }
+  });
+
+  it('reads a VCD header itself and asks the app nothing', async () => {
+    const relayed: WcpRelayRequest[] = [];
+    const bytes = new TextEncoder().encode('$scope module top $end $var wire 1 ! clk $end $upscope $end $enddefinitions $end\n');
+    const tab = new WaveformTerminalTab({
+      fileName: 'a.vcd',
+      formatToken: 'vcd',
+      headerSource: { totalBytes: bytes.byteLength, read: (o, l) => Promise.resolve(bytes.subarray(o, o + l)) },
+      highlights: { request: () => Promise.resolve({ outcome: 'honored' }) },
+      load: { wait: () => Promise.resolve('loaded') },
+      wcp: {
+        request: (request) => {
+          relayed.push(request);
+          return Promise.resolve({ outcome: 'ok', result: {} });
+        },
+      },
+      reveal: () => {},
+    });
+    expect((await tab.target.lookupNames(['top.clk']))?.entry('top.clk')).toBe('variable');
+    expect(relayed).toEqual([]);
+  });
+});
+
+describe('a scope click', () => {
+  const action = { kind: 'scope', path: 'top.u_core' } as const;
+
+  it('reveals the scope and sends no highlight', async () => {
+    const requests: WebviewHighlightRequest[] = [];
+    const relayed: WcpRelayRequest[] = [];
+    expect(await runTerminalAction(action, fakeTarget({ requests, relayed }))).toEqual({ kind: 'revealed' });
+    expect(relayed).toEqual([{ command: 'wavecrux.revealScope', data: { scope_path: 'top.u_core' } }]);
+    expect(requests).toEqual([]);
+  });
+
+  it('says a scope the app does not have, and a viewer that cannot reveal one', async () => {
+    const outcome = (wcpAnswer: WcpRelayAnswer) => runTerminalAction(action, fakeTarget({ wcpAnswer }));
+    expect(await outcome({ outcome: 'refused', code: 6, detail: 'Scope not found' })).toEqual({ kind: 'not-found' });
+    expect(await outcome({ outcome: 'refused', code: 2, detail: 'not relayed' })).toEqual({
+      kind: 'not-answered',
+      detail: 'not relayed',
+    });
+    expect(await outcome({ outcome: 'timeout' })).toEqual({ kind: 'not-answered' });
   });
 });
 

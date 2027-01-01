@@ -10,8 +10,17 @@
  */
 import type { WaveformLinkPanel } from './waveform-panels';
 import { LINK_LOAD_TIMEOUT_MS, cursorPlacementOf } from './waveform-panels';
-import type { HierarchyLookup } from './sim-text';
+import type { HierarchyEntry, HierarchyLookup } from './sim-text';
 import { readVcdHierarchy, type HeaderByteSource } from './vcd-hierarchy';
+
+/** Mirrors `kHostBridgeLookupNamesCommand`: which names the app's waveform has. */
+export const LOOKUP_NAMES_COMMAND = 'wavecrux.lookupNames';
+
+/** Mirrors `kHostBridgeRevealScopeCommand`: reveal and select a scope in the signal tree. */
+export const REVEAL_SCOPE_COMMAND = 'wavecrux.revealScope';
+
+/** WCP's code for an item the waveform does not have. */
+const WCP_NOT_FOUND = 6;
 
 /** One open waveform, as a terminal link sees it. */
 export interface WaveformTerminalTarget extends WaveformLinkPanel {
@@ -22,6 +31,12 @@ export interface WaveformTerminalTarget extends WaveformLinkPanel {
    * whose header the host does not read, or one that failed to read).
    */
   readonly hierarchy: () => Promise<HierarchyLookup | undefined>;
+  /**
+   * What [names] are in the dump: from the VCD header where the host reads
+   * it, and otherwise by asking the app. `undefined` when neither can say
+   * (the waveform is still loading, or the viewer does not take the question).
+   */
+  readonly lookupNames: (names: readonly string[]) => Promise<HierarchyLookup | undefined>;
   /** The signal the user last selected in this tab, if any. */
   readonly selectedSignal: () => { readonly kind: string; readonly path: string } | undefined;
   /**
@@ -56,19 +71,26 @@ export class WaveformTerminalTab {
       readonly reveal: () => void;
     },
   ) {
+    // Only VCD: the other formats keep their hierarchy inside the app.
+    const header = (): Promise<HierarchyLookup | undefined> => {
+      if (options.formatToken !== 'vcd' || options.headerSource === undefined) {
+        return Promise.resolve(undefined);
+      }
+      this.hierarchyRead ??= readVcdHierarchy(options.headerSource);
+      return this.hierarchyRead;
+    };
     this.target = {
       fileName: options.fileName,
       highlights: options.highlights,
       load: options.load,
       wcp: options.wcp,
-      // Only VCD: the other formats keep their hierarchy inside the app, which
-      // the bridge cannot be asked, so for them no name is offered.
-      hierarchy: () => {
-        if (options.formatToken !== 'vcd' || options.headerSource === undefined) {
-          return Promise.resolve(undefined);
-        }
-        this.hierarchyRead ??= readVcdHierarchy(options.headerSource);
-        return this.hierarchyRead;
+      hierarchy: header,
+      lookupNames: async (names) => {
+        const read = await header();
+        if (read !== undefined) return read;
+        // A line is not held back for a waveform that is still loading.
+        if ((await options.load.wait(0)) !== 'loaded') return undefined;
+        return lookupNamesInApp(options.wcp, names);
       },
       selectedSignal: () => this.selected,
       noteSelected: (element) => {
@@ -82,6 +104,22 @@ export class WaveformTerminalTab {
   selectionChanged(signal: { readonly kind: string; readonly path: string } | undefined): void {
     this.selected = signal;
   }
+}
+
+/** The app's answer about [names], or `undefined` when it gave none. */
+async function lookupNamesInApp(
+  wcp: WaveformLinkPanel['wcp'],
+  names: readonly string[],
+): Promise<HierarchyLookup | undefined> {
+  const answer = await wcp.request({ command: LOOKUP_NAMES_COMMAND, data: { names: [...names] } });
+  if (answer.outcome !== 'ok') return undefined;
+  const found = answer.result['names'];
+  if (typeof found !== 'object' || found === null || Array.isArray(found)) return undefined;
+  const entries = new Map<string, HierarchyEntry>();
+  for (const [name, entry] of Object.entries(found)) {
+    if (entry === 'variable' || entry === 'scope') entries.set(name, entry);
+  }
+  return { entry: (path) => entries.get(path) };
 }
 
 /** Handed back on adoption. */
@@ -121,7 +159,8 @@ export class WaveformTerminalTargets {
 /** What a click asks for. */
 export type TerminalAction =
   | { readonly kind: 'time'; readonly time: string }
-  | { readonly kind: 'name'; readonly path: string };
+  | { readonly kind: 'name'; readonly path: string }
+  | { readonly kind: 'scope'; readonly path: string };
 
 /** What a click did. */
 export type TerminalOutcome =
@@ -131,6 +170,8 @@ export type TerminalOutcome =
   | { readonly kind: 'time-not-exact'; readonly detail: string }
   /** The variable is added and selected. */
   | { readonly kind: 'selected' }
+  /** The scope is shown and selected in the signal tree. */
+  | { readonly kind: 'revealed' }
   /** The app did not find the name. */
   | { readonly kind: 'not-found' }
   | { readonly kind: 'load-failed' }
@@ -143,9 +184,9 @@ export type TerminalOutcome =
  * A time moves the primary cursor on its own, with the app's WCP
  * `set_cursor` (relayed, `crux.wcp_command`): nothing needs to be selected
  * first and the selection is left as it is. A variable is added and selected
- * (a scope is not offered: see NEXT-crux-vscode-21-5) with the same
- * `request_highlight` a peer sends, so the app resolves it exactly as it does
- * for one.
+ * with the same `request_highlight` a peer sends, so the app resolves it
+ * exactly as it does for one. A scope is revealed in the signal tree and adds
+ * nothing (a peer's scope highlight would add every signal under it).
  */
 export async function runTerminalAction(
   action: TerminalAction,
@@ -167,6 +208,14 @@ export async function runTerminalAction(
           ? { kind: 'not-answered', detail: placement.detail }
           : { kind: 'not-answered' };
     }
+  }
+  if (action.kind === 'scope') {
+    const revealed = await target.wcp.request({ command: REVEAL_SCOPE_COMMAND, data: { scope_path: action.path } });
+    if (revealed.outcome === 'ok') return { kind: 'revealed' };
+    if (revealed.outcome === 'refused' && revealed.code === WCP_NOT_FOUND) return { kind: 'not-found' };
+    return 'detail' in revealed && revealed.detail !== undefined
+      ? { kind: 'not-answered', detail: revealed.detail }
+      : { kind: 'not-answered' };
   }
   const element = { kind: 'signal', path: action.path };
   const answer = await target.highlights.request({ element, metadata: {} });

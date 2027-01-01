@@ -45,7 +45,7 @@ function register(targets: WaveformTerminalTargets, lines: string[] = []): Provi
 
 const VCD = '$scope module top $end $scope module u $end $var wire 1 ! clk $end $upscope $end $upscope $end $enddefinitions $end\n';
 
-function adoptTab(targets: WaveformTerminalTargets, formatToken = 'vcd'): void {
+function adoptTab(targets: WaveformTerminalTargets, formatToken = 'vcd', asked: unknown[] = []): void {
   const bytes = new TextEncoder().encode(VCD);
   const tab = new WaveformTerminalTab({
     fileName: 'a.vcd',
@@ -54,7 +54,15 @@ function adoptTab(targets: WaveformTerminalTargets, formatToken = 'vcd'): void {
     highlights: { request: () => Promise.resolve({ outcome: 'honored' }) },
     load: { wait: () => Promise.resolve('loaded') },
     // A time click is the app's set_cursor; this app clamps it.
-    wcp: { request: () => Promise.resolve({ outcome: 'ok', result: {}, tick: 0, timeReason: 'clamped' }) },
+    wcp: {
+      request: (request) => {
+        if (request.command === 'wavecrux.lookupNames') {
+          asked.push(request);
+          return Promise.resolve({ outcome: 'ok', result: { names: { 'top.u.clk': 'variable' } } });
+        }
+        return Promise.resolve({ outcome: 'ok', result: {}, tick: 0, timeReason: 'clamped' });
+      },
+    },
     reveal: () => {},
   });
   targets.adopt(tab.target);
@@ -68,22 +76,33 @@ describe('the terminal link provider', () => {
     expect(await provider.provideTerminalLinks(context('@ 50000 top.u.clk'), undefined as never)).toEqual([]);
   });
 
-  it('offers a time and a variable, and never a scope', async () => {
+  it('offers a time, a variable and a scope', async () => {
     const targets = new WaveformTerminalTargets();
     adoptTab(targets);
     const provider = register(targets);
     const links = (await provider.provideTerminalLinks(context('@ 50000 top.u.clk in top.u'), undefined as never)) ?? [];
     const tooltips = links.map((link) => link.tooltip);
-    expect(tooltips).toContain(waveformTerminalStrings.timeTooltip('50000'));
-    expect(tooltips).toContain(waveformTerminalStrings.variableTooltip('top.u.clk'));
-    expect(links).toHaveLength(2);
+    expect(tooltips).toEqual([
+      waveformTerminalStrings.timeTooltip('50000'),
+      waveformTerminalStrings.variableTooltip('top.u.clk'),
+      waveformTerminalStrings.scopeTooltip('top.u'),
+    ]);
   });
 
-  it('offers a time and no name for a dump whose names the host cannot read', async () => {
+  // The app's answer for an FST: it has `top.u.clk` and no `top.u.gone`.
+  it('links the names the app says an FST dump has, and no others', async () => {
     const targets = new WaveformTerminalTargets();
-    adoptTab(targets, 'fst');
-    const links = (await register(targets).provideTerminalLinks(context('@ 50000 top.u.clk'), undefined as never)) ?? [];
-    expect(links).toHaveLength(1);
+    const asked: unknown[] = [];
+    adoptTab(targets, 'fst', asked);
+    const links =
+      (await register(targets).provideTerminalLinks(context('@ 50000 top.u.clk top.u.gone'), undefined as never)) ?? [];
+    expect(links.map((link) => link.tooltip)).toEqual([
+      waveformTerminalStrings.timeTooltip('50000'),
+      waveformTerminalStrings.variableTooltip('top.u.clk'),
+    ]);
+    expect(asked).toEqual([{ command: 'wavecrux.lookupNames', data: { names: ['top.u.clk', 'top.u.gone'] } }]);
+    await register(targets).provideTerminalLinks(context('@ 5 no dotted name'), undefined as never);
+    expect(asked).toHaveLength(1);
   });
 
   it('writes the app\'s reason to the log when the cursor is not at the time', async () => {

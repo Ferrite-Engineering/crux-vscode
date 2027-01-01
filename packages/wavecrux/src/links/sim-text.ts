@@ -61,6 +61,17 @@ const UNIT_TIME = new RegExp(
   'gu',
 );
 
+/**
+ * The time at the head of a cocotb log line (`   500     INFO  cocotb.tb  …`):
+ * with the severity and logger after it, a bare number and `ms`/`s` are times
+ * too, as the desktop app's log parser reads them. The severity is in
+ * capitals, as cocotb prints it, so `1 error found` stays prose.
+ */
+const COCOTB_LINE_TIME = new RegExp(
+  String.raw`^([ \t]*)((${NUMBER})(?:[ \t]{0,2}(${MARKED_UNIT}))?)[ \t]+(?:DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL|FATAL)[ \t]+\S`,
+  'gu',
+);
+
 /** The longest time a link can carry (the link grammar's own bound). */
 const MAX_TIME_TEXT = 48;
 
@@ -77,19 +88,22 @@ function normalize(number: string, unit: string | undefined): DetectedSimTime['t
  * The simulation times in [line], in order, never overlapping.
  *
  * A time is `@` and a number (ticks of the dump's timescale, or with a unit),
- * or a number and one of fs, ps, ns, us. A bare number is never a time, and
- * ms and s count only after an `@`: "took 100 ms" is prose.
+ * a number and one of fs, ps, ns, us, or the timestamp that heads a cocotb
+ * log line. Anywhere else a bare number is not a time, and ms and s count
+ * only after an `@`: "took 100 ms" is prose.
  */
 export function findSimulatorTimes(line: string): readonly DetectedSimTime[] {
   const found: DetectedSimTime[] = [];
-  for (const pattern of [MARKED_TIME, UNIT_TIME]) {
+  for (const pattern of [COCOTB_LINE_TIME, MARKED_TIME, UNIT_TIME]) {
     pattern.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = pattern.exec(line)) !== null) {
-      const time = normalize(match[1] ?? '', match[2]);
+      // The cocotb pattern matches past the time, to see the severity.
+      const headed = pattern === COCOTB_LINE_TIME;
+      const time = headed ? normalize(match[3] ?? '', match[4]) : normalize(match[1] ?? '', match[2]);
       if (time === undefined) continue;
-      const startIndex = match.index;
-      const length = match[0].length;
+      const startIndex = match.index + (headed ? (match[1] ?? '').length : 0);
+      const length = (headed ? (match[2] ?? '') : match[0]).length;
       if (found.some((other) => startIndex < other.startIndex + other.length && other.startIndex < startIndex + length)) {
         continue;
       }
@@ -139,4 +153,23 @@ export function findHierarchyPaths(line: string, hierarchy: HierarchyLookup): re
     found.push({ startIndex: match.index, length: text.length, path, entry });
   }
   return found;
+}
+
+/** The most names one line asks about: the app's own bound on one question. */
+export const MAX_NAME_CANDIDATES = 256;
+
+/**
+ * Every name [findHierarchyPaths] could ask a hierarchy about on [line]: each
+ * dotted name, and its form without a trailing bit select. For a hierarchy
+ * that has to be asked all at once.
+ */
+export function hierarchyCandidates(line: string): readonly string[] {
+  const names = new Set<string>();
+  DOTTED_NAME.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = DOTTED_NAME.exec(line)) !== null && names.size < MAX_NAME_CANDIDATES - 1) {
+    names.add(match[0]);
+    names.add(match[0].replace(TRAILING_SELECT, ''));
+  }
+  return [...names];
 }
