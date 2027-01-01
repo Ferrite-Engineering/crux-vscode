@@ -22,7 +22,7 @@
  * [CRUX_WINDOW_HOST_ORDER] from a restricted window, which would be a
  * regression if the election could not survive a missing candidate.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { CRUX_DESKTOP_PRODUCTS, type CruxDesktopProduct } from '../../src/desktop-detect';
@@ -241,6 +241,75 @@ describe('restrictedConfigurations', () => {
       'edacrux.sim.projectFile',
       'edacrux.sim.resultsPath',
     ]);
+  });
+});
+
+/** Every `.ts` file under a package's `src/`, as text. */
+function sources(pkg: string): string[] {
+  const dir = `${packageDir(pkg)}src/`;
+  return readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .filter((name) => name.endsWith('.ts'))
+    .map((name) => readFileSync(`${dir}${name}`, 'utf8'));
+}
+
+/** Whether a package's code starts a process itself. */
+function startsProcess(pkg: string): boolean {
+  return sources(pkg).some((text) => /node:child_process|ShellExecution|ProcessExecution/.test(text));
+}
+
+describe("SECURITY.md's Third-party engines section", () => {
+  // A reporter decides from this section what counts as a flaw in the
+  // extensions. It must name every extension whose code starts a process
+  // and the safeguard on each, and claim "no shell" only where it holds.
+  const security = readFileSync(fileURLToPath(new URL('../../../../SECURITY.md', import.meta.url)), 'utf8');
+  const start = security.indexOf('## Third-party engines');
+  const end = security.indexOf('\n## ', start + 1);
+  const section = security.slice(start, end < 0 ? undefined : end).replace(/\s+/g, ' ');
+  const names: Readonly<Record<CruxDesktopProduct, string>> = {
+    wavecrux: 'WaveCrux',
+    netcrux: 'NetCrux',
+    lintcrux: 'LintCrux',
+    simcrux: 'SimCrux',
+  };
+
+  it('exists', () => {
+    expect(start).toBeGreaterThanOrEqual(0);
+  });
+
+  it('says of each extension whether it starts a process, as its code does', () => {
+    expect(section).not.toContain('The others run no engine');
+    for (const product of CRUX_DESKTOP_PRODUCTS) {
+      const runsNothing = section.includes(`${names[product]} starts no process itself`);
+      expect(runsNothing, product).toBe(!startsProcess(product));
+      if (!runsNothing) expect(section, product).toContain(names[product]);
+    }
+  });
+
+  it("names SimCrux's shell task and the restricted setting that chooses its program", () => {
+    expect(sources('simcrux').some((text) => text.includes('new vscode.ShellExecution('))).toBe(true);
+    expect(section).toContain('`edacrux.sim.executable`');
+    expect(section).toMatch(/SimCrux's regression task runs .{0,120} as a VS Code shell task/);
+    expect([...CRUX_RESTRICTED_CONFIGURATIONS.simcrux]).toContain('edacrux.sim.executable');
+  });
+
+  it('claims no shell only for extensions that pass an argument list', () => {
+    const sentences = section.split(/(?<=\.) /);
+    const noShell = sentences.filter((sentence) => sentence.includes('no shell'));
+    expect(noShell.length).toBeGreaterThan(0);
+    for (const sentence of noShell) expect(sentence).not.toContain('SimCrux');
+  });
+
+  it("names WaveCrux's bundled backend on linux-x64", () => {
+    expect(sources('wavecrux').some((text) => text.includes("platform !== 'linux' || arch !== 'x64'"))).toBe(true);
+    expect(section).toMatch(/linux-x64, WaveCrux also starts its own bundled backend/);
+  });
+
+  it('lists every input the schematic preview elaborates', () => {
+    const menus = JSON.stringify(manifest('netcrux'));
+    expect(menus).toContain('vhdl|f)$');
+    expect(menus).toContain('\\\\.crux-project$');
+    expect(section).toContain('`.f` filelists');
+    expect(section).toContain('`.crux-project` manifests');
   });
 });
 

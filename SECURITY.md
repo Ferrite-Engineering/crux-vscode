@@ -64,10 +64,20 @@ what makes it reachable.
 ## Third-party engines
 
 The desktop applications invoke external EDA engines (Yosys, GHDL, Icarus
-Verilog, Verilator, Verible and others) as separate processes. Of these
-extensions, NetCrux runs the Yosys and GHDL installed on your machine for
-**Open Schematic Preview** on Verilog, SystemVerilog or VHDL: with an argument
-list and no shell, only in a trusted folder, and only on files inside the
-folders you have opened. The others run no engine. A flaw inside one of those
-engines belongs upstream with that project; a way to make the extension run
-something other than the engine you chose belongs here.
+Verilog, Verilator, Verible and others) as separate processes. Two of these
+extensions start one too, and only in a trusted folder. NetCrux runs the Yosys
+and GHDL installed on your machine for **Open Schematic Preview** on Verilog,
+SystemVerilog or VHDL files, `.f` filelists and `.crux-project` manifests. It
+passes an argument list with no shell, and only on files inside the folders
+you have opened. SimCrux's regression task runs the executable set in
+`edacrux.sim.executable` (default `simcrux`) as a VS Code shell task, and that
+program drives the simulators. The setting is a restricted configuration, so
+an untrusted folder cannot choose it. On linux-x64, WaveCrux also starts its
+own bundled backend with fixed arguments and no shell. It is not a third-party
+engine. LintCrux starts no process itself. When you ask NetCrux to open a
+netlist in NetCrux Desktop, it starts the installed desktop application with
+the file's path as its argument. Each of the four extensions can also give
+VS Code the definition of its product's MCP server (`<product> mcp`); VS Code
+starts that server, not the extension. A flaw inside one of those engines
+belongs upstream with that project. A way to make an extension run something
+other than the program you chose belongs here.
