@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { BACKEND_FRAME_TYPE, BackendRelay, type BackendMessage, type BackendProcess } from '../../src/backend/relay';
+import {
+  BACKEND_FRAME_TYPE,
+  BackendRelay,
+  type BackendEndReason,
+  type BackendExit,
+  type BackendMessage,
+  type BackendProcess,
+} from '../../src/backend/relay';
 import { BACKEND_PREAMBLE, MAX_FRAME_BYTES } from '../../src/backend/framer';
 
 // The relay against a fake process. Frames are built here by hand from the
@@ -35,7 +42,7 @@ class FakeProcess implements BackendProcess {
   killed = 0;
   private stdout: ((chunk: Uint8Array) => void)[] = [];
   private stderr: ((chunk: Uint8Array) => void)[] = [];
-  private exit: ((description: string) => void)[] = [];
+  private exit: ((exit: BackendExit) => void)[] = [];
 
   write(bytes: Uint8Array): void {
     this.written.push(bytes);
@@ -46,7 +53,7 @@ class FakeProcess implements BackendProcess {
   onStderr(listener: (chunk: Uint8Array) => void): void {
     this.stderr.push(listener);
   }
-  onExit(listener: (description: string) => void): void {
+  onExit(listener: (exit: BackendExit) => void): void {
     this.exit.push(listener);
   }
   kill(): void {
@@ -58,8 +65,8 @@ class FakeProcess implements BackendProcess {
   emitStderr(text: string): void {
     for (const l of this.stderr) l(new TextEncoder().encode(text));
   }
-  emitExit(description: string): void {
-    for (const l of this.exit) l(description);
+  emitExit(exit: BackendExit): void {
+    for (const l of this.exit) l(exit);
   }
 }
 
@@ -69,12 +76,12 @@ function setup(): {
   process: FakeProcess;
   relay: BackendRelay;
   posted: BackendMessage[];
-  ended: string[];
+  ended: BackendEndReason[];
   log: string[];
 } {
   const process = new FakeProcess();
   const posted: BackendMessage[] = [];
-  const ended: string[] = [];
+  const ended: BackendEndReason[] = [];
   const log: string[] = [];
   const relay = new BackendRelay({
     process,
@@ -84,7 +91,7 @@ function setup(): {
       return true;
     },
     log: (line) => log.push(line),
-    onEnded: (detail) => ended.push(detail),
+    onEnded: (reason) => ended.push(reason),
   });
   return { process, relay, posted, ended, log };
 }
@@ -95,6 +102,12 @@ function fromWebview(frame: unknown): Record<string, unknown> {
 
 function frames(posted: BackendMessage[]): Uint8Array[] {
   return posted.flatMap((m) => ('frame' in m ? [m.frame] : []));
+}
+
+/** The `detail` of the last `ended` message posted: the English words the log and the viewer get. */
+function endedDetail(posted: BackendMessage[]): string | undefined {
+  const last = posted.filter((m) => 'ended' in m).at(-1);
+  return last !== undefined && 'detail' in last ? last.detail : undefined;
 }
 
 describe('webview to process', () => {
@@ -158,7 +171,7 @@ describe('webview to process', () => {
     const { process, relay, posted, ended } = setup();
     relay.acceptFromWebview({ type: BACKEND_FRAME_TYPE, close: true });
     expect(process.killed).toBe(1);
-    process.emitExit('the backend stopped (SIGTERM)');
+    process.emitExit({ kind: 'signal', signal: 'SIGTERM' });
     expect(ended).toEqual([]);
     expect(posted).toEqual([]);
     relay.acceptFromWebview(fromWebview(payload({ id: 9, op: 'ping' })));
@@ -185,16 +198,16 @@ describe('process to webview', () => {
     process.emitStdout(new TextEncoder().encode(`motd: maintenance tonight\n`));
     process.emitStdout(new Uint8Array(BACKEND_PREAMBLE));
     expect(process.killed).toBe(1);
-    expect(ended).toHaveLength(1);
-    expect(ended[0]).toContain('motd: maintenance tonight');
+    expect(ended).toEqual([{ kind: 'protocol' }]);
+    expect(endedDetail(posted)).toContain('motd: maintenance tonight');
     expect(posted.at(-1)).toMatchObject({ type: 'crux.backend', ended: true });
   });
 
   it('ends on an oversized frame from the process', () => {
-    const { process, ended } = setup();
+    const { process, posted, ended } = setup();
     process.emitStdout(new Uint8Array([...BACKEND_PREAMBLE, 0x01, 0x00, 0x00, 0x01]));
-    expect(ended).toHaveLength(1);
-    expect(ended[0]).toContain('over the');
+    expect(ended).toEqual([{ kind: 'protocol' }]);
+    expect(endedDetail(posted)).toContain('over the');
     expect(process.killed).toBe(1);
   });
 
@@ -202,8 +215,8 @@ describe('process to webview', () => {
     const { process, posted, ended, log } = setup();
     process.emitStdout(new Uint8Array(BACKEND_PREAMBLE));
     process.emitStderr('open FST in 12 ms\nfatal: out of memory\n');
-    process.emitExit('the backend exited with code 3');
-    expect(ended).toEqual(['the backend exited with code 3: fatal: out of memory']);
+    process.emitExit({ kind: 'exit', code: 3 });
+    expect(ended).toEqual([{ kind: 'exit', code: 3 }]);
     expect(posted.at(-1)).toEqual({
       type: 'crux.backend',
       protocol: 1,
@@ -214,17 +227,49 @@ describe('process to webview', () => {
   });
 
   it('says an exit before any preamble was a banner when there was text', () => {
-    const { process, ended } = setup();
+    const { process, posted } = setup();
     process.emitStdout(new TextEncoder().encode('bash: wavecrux: command not found'));
-    process.emitExit('the backend exited with code 127');
-    expect(ended[0]).toContain('command not found');
+    process.emitExit({ kind: 'exit', code: 127 });
+    expect(endedDetail(posted)).toContain('command not found');
+  });
+
+  it('reports a signal as the signal, and words it only for the log and the viewer', () => {
+    const { process, posted, ended, log } = setup();
+    process.emitStdout(new Uint8Array(BACKEND_PREAMBLE));
+    process.emitExit({ kind: 'signal', signal: 'SIGSEGV' });
+    expect(ended).toEqual([{ kind: 'signal', signal: 'SIGSEGV' }]);
+    expect(endedDetail(posted)).toBe('the backend stopped (SIGSEGV)');
+    expect(log).toContain('   backend: ended (the backend stopped (SIGSEGV))');
+  });
+
+  it('hands onEnded data only: no English sentence, no stderr, no framer text', () => {
+    // The notification is built from whole localized sentences in the
+    // extension; any text here would land untranslated inside one.
+    const crash = setup();
+    crash.process.emitStdout(new Uint8Array(BACKEND_PREAMBLE));
+    crash.process.emitStderr('fatal: out of memory\n');
+    crash.process.emitExit({ kind: 'exit', code: 3 });
+    const framing = setup();
+    framing.process.emitStdout(new Uint8Array([...BACKEND_PREAMBLE, 0x01, 0x00, 0x00, 0x01]));
+    const banner = setup();
+    banner.process.emitStdout(new TextEncoder().encode('Welcome\n'));
+    banner.process.emitExit({ kind: 'exit', code: 0 });
+    const never = setup();
+    never.process.emitExit({ kind: 'error', message: 'spawn EACCES' });
+    const reasons = [...crash.ended, ...framing.ended, ...banner.ended, ...never.ended];
+    expect(reasons).toEqual([{ kind: 'exit', code: 3 }, { kind: 'protocol' }, { kind: 'protocol' }, { kind: 'start' }]);
+    for (const reason of reasons) {
+      for (const value of Object.values(reason)) {
+        expect(typeof value === 'number' || /^[a-z]+$|^SIG[A-Z0-9]+$/.test(String(value))).toBe(true);
+      }
+    }
   });
 
   it('answers every frame after the end with the end again, so a late client still fails', () => {
     // The first `ended` can reach the webview before its client subscribes
     // and be dropped there; the client's `hello` must not wait for good.
     const { process, relay, posted } = setup();
-    process.emitExit('the backend did not start: spawn ENOENT');
+    process.emitExit({ kind: 'error', message: 'spawn ENOENT' });
     const first = { type: 'crux.backend', protocol: 1, ended: true, detail: 'the backend did not start: spawn ENOENT' };
     expect(posted).toEqual([first]);
     expect(relay.acceptFromWebview(fromWebview(payload({ id: 1, op: 'hello', protocol: 1 })))).toBe(true);
@@ -242,14 +287,14 @@ describe('ready', () => {
     const { process, relay } = setup();
     process.emitStdout(new Uint8Array(BACKEND_PREAMBLE.slice(0, 3)));
     process.emitStdout(new Uint8Array(BACKEND_PREAMBLE.slice(3)));
-    process.emitExit('the backend exited with code 3');
+    process.emitExit({ kind: 'exit', code: 3 });
     await expect(relay.ready).resolves.toBeUndefined();
   });
 
   it('rejects with the reason when the process exits before the preamble', async () => {
     const { process, relay } = setup();
     process.emitStderr('error while loading shared libraries: libstdc++.so.6\n');
-    process.emitExit('the backend exited with code 127');
+    process.emitExit({ kind: 'exit', code: 127 });
     await expect(relay.ready).rejects.toThrow(
       'the backend exited with code 127: error while loading shared libraries: libstdc++.so.6',
     );
@@ -292,7 +337,7 @@ describe('dispose', () => {
     relay.dispose();
     expect(process.killed).toBe(1);
     process.emitStdout(prefixed(payload({ id: 1, ok: true })));
-    process.emitExit('the backend stopped (SIGTERM)');
+    process.emitExit({ kind: 'signal', signal: 'SIGTERM' });
     relay.acceptFromWebview(fromWebview(payload({ id: 2, op: 'ping' })));
     expect(posted).toEqual([]);
     expect(ended).toEqual([]);

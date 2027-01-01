@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { findBackend, startBackend, BACKEND_ARGUMENTS } from '../../src/backend/spawn';
-import { BackendRelay, type BackendMessage } from '../../src/backend/relay';
+import { BackendRelay, type BackendEndReason, type BackendMessage } from '../../src/backend/relay';
 
 // A stand-in for `wavecrux serve --stdio`: writes the preamble, then answers
 // each frame with `{id, ok: true, op, argv}` and exits at the end of its
@@ -129,7 +129,7 @@ describe('startBackend with a fake backend', () => {
   it('reports a crash to the webview with the last stderr line', async () => {
     const { executable } = stageFake();
     const posted: BackendMessage[] = [];
-    const ended: string[] = [];
+    const ended: BackendEndReason[] = [];
     const relay = new BackendRelay({
       process: startBackend(executable),
       allowedPath: '/data/dump.fst',
@@ -138,25 +138,34 @@ describe('startBackend with a fake backend', () => {
         return true;
       },
       log: () => undefined,
-      onEnded: (detail) => ended.push(detail),
+      onEnded: (reason) => ended.push(reason),
     });
     relay.acceptFromWebview({ type: 'crux.backend', frame: payload({ id: 1, op: 'crash' }) });
     await until(() => ended.length === 1);
-    expect(ended[0]).toBe('the backend exited with code 3: fatal: asked to crash');
-    expect(posted.at(-1)).toMatchObject({ ended: true });
+    expect(ended).toEqual([{ kind: 'exit', code: 3 }]);
+    expect(posted.at(-1)).toMatchObject({
+      ended: true,
+      detail: 'the backend exited with code 3: fatal: asked to crash',
+    });
   });
 
   it('reports a backend that cannot start', async () => {
-    const ended: string[] = [];
+    const ended: BackendEndReason[] = [];
+    const posted: BackendMessage[] = [];
     const relay = new BackendRelay({
       process: startBackend(path.join(os.tmpdir(), 'no-such-dir-wavecrux', 'wavecrux')),
       allowedPath: '/data/dump.fst',
-      post: () => true,
+      post: (m) => {
+        posted.push(m);
+        return true;
+      },
       log: () => undefined,
-      onEnded: (detail) => ended.push(detail),
+      onEnded: (reason) => ended.push(reason),
     });
     await until(() => ended.length === 1);
-    expect(ended[0]).toContain('did not start');
+    expect(ended).toEqual([{ kind: 'start' }]);
+    const last = posted.at(-1);
+    expect(last !== undefined && 'detail' in last ? last.detail : undefined).toContain('did not start');
     expect(relay.isEnded).toBe(true);
   });
 });

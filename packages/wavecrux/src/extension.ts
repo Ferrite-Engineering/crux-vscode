@@ -4,6 +4,7 @@ import * as hostCore from '@crux-vscode/host-core';
 import type { DiagnosticSink } from './webview/panel';
 import { openWaveCruxPanel } from './webview/panel';
 import { WaveformEditorProvider } from './editor/waveform-editor';
+import { backendEndedMessage } from './backend/ended-message';
 import { findBackend, startBackend } from './backend/spawn';
 import { offerDefaultEditor, vscodeDefaultEditorOfferHost } from './editor/default-editor-offer';
 import { WAVEFORM_VIEW_TYPE, waveformFormatFor } from './formats';
@@ -337,14 +338,8 @@ export function activate(context: vscode.ExtensionContext): WaveCruxExports {
         locate: () => findBackend(context.extensionUri.fsPath),
         start: startBackend,
       },
-      onBackendEnded: (displayName, detail) => {
-        void vscode.window.showWarningMessage(
-          vscode.l10n.t(
-            'The WaveCrux backend for {0} stopped ({1}). Close the tab and open the file again to restart it.',
-            displayName,
-            detail,
-          ),
-        );
+      onBackendEnded: (displayName, reason) => {
+        void vscode.window.showWarningMessage(backendEndedMessage(displayName, reason));
       },
     }),
   );

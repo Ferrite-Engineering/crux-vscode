@@ -12,7 +12,7 @@
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { BackendProcess } from './relay';
+import type { BackendExit, BackendProcess } from './relay';
 
 /** The bundle's place inside the extension: `bin/wavecrux` and the `lib/` it loads from. */
 export const BACKEND_BUNDLE_DIRECTORY = ['bin', 'linux-x64'] as const;
@@ -64,15 +64,16 @@ export function startBackend(executable: string): BackendProcess {
     windowsHide: true,
   });
   let exited = false;
-  const exitListeners: ((description: string) => void)[] = [];
-  const exit = (description: string): void => {
+  const exitListeners: ((exit: BackendExit) => void)[] = [];
+  const exit = (how: BackendExit): void => {
     if (exited) return;
     exited = true;
-    for (const listener of exitListeners) listener(description);
+    for (const listener of exitListeners) listener(how);
   };
-  child.on('error', (error) => exit(`the backend did not start: ${error.message}`));
+  // Data, not words: the relay words it for the log, the extension for the user.
+  child.on('error', (error) => exit({ kind: 'error', message: error.message }));
   child.on('exit', (code, signal) =>
-    exit(signal !== null ? `the backend stopped (${signal})` : `the backend exited with code ${code ?? 0}`),
+    exit(signal !== null ? { kind: 'signal', signal } : { kind: 'exit', code: code ?? 0 }),
   );
   // A write after the process died raises EPIPE on stdin; the exit listener
   // already says what happened.

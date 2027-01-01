@@ -22,7 +22,7 @@ import {
 } from '../../src/webview/open-waveform';
 import type * as panelModule from '../../src/webview/panel';
 import type * as byteSourceModule from '../../src/editor/byte-source';
-import type { BackendProcess } from '../../src/backend/relay';
+import type { BackendEndReason, BackendExit, BackendProcess } from '../../src/backend/relay';
 import type { BackendLocation } from '../../src/backend/spawn';
 
 const sizes = vi.hoisted(() => ({ byPath: new Map<string, number>() }));
@@ -54,7 +54,7 @@ class FakeProcess implements BackendProcess {
   readonly written: Uint8Array[] = [];
   killed = 0;
   private out: ((chunk: Uint8Array) => void)[] = [];
-  private exits: ((description: string) => void)[] = [];
+  private exits: ((exit: BackendExit) => void)[] = [];
   write(bytes: Uint8Array): void {
     this.written.push(bytes);
   }
@@ -62,7 +62,7 @@ class FakeProcess implements BackendProcess {
     this.out.push(listener);
   }
   onStderr(): void {}
-  onExit(listener: (description: string) => void): void {
+  onExit(listener: (exit: BackendExit) => void): void {
     this.exits.push(listener);
   }
   kill(): void {
@@ -71,8 +71,8 @@ class FakeProcess implements BackendProcess {
   emit(bytes: number[]): void {
     for (const l of this.out) l(new Uint8Array(bytes));
   }
-  exit(description: string): void {
-    for (const l of this.exits) l(description);
+  exit(how: BackendExit): void {
+    for (const l of this.exits) l(how);
   }
 }
 
@@ -112,13 +112,13 @@ function funnel(): Funnel {
 
 function provider(
   backend?: WaveformBackendLauncher,
-  watch: { log?: string[]; ended?: string[]; funnel?: Funnel } = {},
+  watch: { log?: string[]; ended?: [string, BackendEndReason][]; funnel?: Funnel } = {},
 ): WaveformEditorProvider {
   const counted = watch.funnel;
   return new WaveformEditorProvider({
     extensionUri: uriFor('/ext/wavecrux'),
     sink: { append: (line: string) => watch.log?.push(line) },
-    onBackendEnded: (name, detail) => watch.ended?.push(`${name}: ${detail}`),
+    onBackendEnded: (name, reason) => watch.ended?.push([name, reason]),
     ...(backend !== undefined ? { backend } : {}),
     ...(counted !== undefined
       ? {
@@ -287,13 +287,13 @@ describe('a tab the backend serves', () => {
   it('sends bytes, with no open envelope and no warning, when the process exits before its preamble', async () => {
     const backend = launcher();
     const log: string[] = [];
-    const ended: string[] = [];
+    const ended: [string, BackendEndReason][] = [];
     const { panel, receive, posted, dispose } = fakePanel();
     provider(backend, { log, ended }).resolveCustomEditor(documentFor('small.vcd', 64, EXECUTABLE), panel);
     receive(firstFrame(1));
     await settle();
     expect(backend.started).toEqual([EXECUTABLE]);
-    backend.processes[0]?.exit('the backend exited with code 127');
+    backend.processes[0]?.exit({ kind: 'exit', code: 127 });
     await settle();
     expect(kinds(posted)).not.toContain(OPEN_WAVEFORM_BACKEND_KIND);
     expect(kinds(posted)).toContain(OPEN_WAVEFORM_KIND);
@@ -323,7 +323,7 @@ describe('a tab the backend serves', () => {
     provider(backend).resolveCustomEditor(documentFor('huge.fst', 20 * GiB, EXECUTABLE), panel);
     receive(firstFrame(1));
     await settle();
-    backend.processes[0]?.exit('the backend did not start: spawn EACCES');
+    backend.processes[0]?.exit({ kind: 'error', message: 'spawn EACCES' });
     await settle();
     expect(kinds(posted)).not.toContain(OPEN_WAVEFORM_BACKEND_KIND);
     expect(kinds(posted)).not.toContain(OPEN_WAVEFORM_KIND);
@@ -333,15 +333,15 @@ describe('a tab the backend serves', () => {
 
   it('warns when the process stops after the tab opened through it', async () => {
     const backend = launcher();
-    const ended: string[] = [];
+    const ended: [string, BackendEndReason][] = [];
     const { panel, receive, dispose } = fakePanel();
     provider(backend, { ended }).resolveCustomEditor(documentFor('huge.fst', 20 * GiB, EXECUTABLE), panel);
     receive(firstFrame(1));
     await settle();
     backend.processes[0]?.emit(PREAMBLE);
     await settle();
-    backend.processes[0]?.exit('the backend exited with code 3');
-    expect(ended).toEqual(['huge.fst: the backend exited with code 3']);
+    backend.processes[0]?.exit({ kind: 'exit', code: 3 });
+    expect(ended).toEqual([['huge.fst', { kind: 'exit', code: 3 }]]);
     dispose();
   });
 
@@ -420,7 +420,7 @@ describe('the funnel for a file too large for bytes that the backend is planned 
     receive(firstFrame(1));
     await settle();
     expect(counted.events).toEqual([]);
-    backend.processes[0]?.exit('the backend did not start: spawn EACCES');
+    backend.processes[0]?.exit({ kind: 'error', message: 'spawn EACCES' });
     await settle();
     expect(names(counted.events)).toEqual(['file.opened']);
     expect(counted.events[0]?.properties).toMatchObject({ delivered: false, reason: 'too_large' });

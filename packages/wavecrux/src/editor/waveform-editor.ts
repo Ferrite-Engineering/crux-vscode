@@ -44,7 +44,7 @@ import {
   type WaveformByteSource,
   type WaveformTransferPlan,
 } from '../webview/open-waveform';
-import { BackendRelay, type BackendProcess } from '../backend/relay';
+import { BackendRelay, type BackendEndReason, type BackendProcess } from '../backend/relay';
 import type { BackendLocation } from '../backend/spawn';
 import { handleWebviewMessage, renderWaveCruxWebview, type DiagnosticSink } from '../webview/panel';
 import { hostSessionFrame } from '../webview/host-session';
@@ -183,8 +183,11 @@ export interface WaveformEditorDependencies {
    * none, every waveform takes the byte path.
    */
   readonly backend?: WaveformBackendLauncher;
-  /** Told when a tab's backend stopped while the tab was open. */
-  readonly onBackendEnded?: (displayName: string, detail: string) => void;
+  /**
+   * Told when a tab's backend stopped while the tab was open, with the reason
+   * as data (the words and the stderr tail are in the output channel).
+   */
+  readonly onBackendEnded?: (displayName: string, reason: BackendEndReason) => void;
   /**
    * Adopt this tab as one the `EDACrux: Generate RTL Stems` command can open
    * the dialog in, and hand back a teardown. Same adoption-stack shape as
@@ -603,8 +606,8 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
           log: (line) => this.deps.sink.append(line),
           // A process that never started is the fallback's business, not a
           // warning: the tab opens through bytes.
-          onEnded: (detail) => {
-            if (announced) this.deps.onBackendEnded?.(document.displayName, detail);
+          onEnded: (reason) => {
+            if (announced) this.deps.onBackendEnded?.(document.displayName, reason);
           },
         });
         relay = candidate;

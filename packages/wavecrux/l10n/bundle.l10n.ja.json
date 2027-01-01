@@ -103,5 +103,7 @@
   "The cursor in {0} is not at {1}. The WaveCrux output says why.": "{0} のカーソルは {1} にありません。理由は WaveCrux の出力に表示されています。",
   "{0} has no signal or scope named {1}.": "{0} に {1} という信号またはスコープはありません。",
   "The waveform panel for {0} did not answer.": "{0} の波形パネルから応答がありませんでした。",
-  "The WaveCrux backend for {0} stopped ({1}). Close the tab and open the file again to restart it.": "{0} の WaveCrux バックエンドが停止しました ({1})。再起動するには、タブを閉じてファイルをもう一度開いてください。"
+  "The WaveCrux backend for {0} exited with code {1}. Close the tab and open the file again to restart it.": "{0} の WaveCrux バックエンドがコード {1} で終了しました。再起動するには、タブを閉じてファイルをもう一度開いてください。",
+  "The WaveCrux backend for {0} was stopped by signal {1}. Close the tab and open the file again to restart it.": "{0} の WaveCrux バックエンドがシグナル {1} で停止しました。再起動するには、タブを閉じてファイルをもう一度開いてください。",
+  "The WaveCrux backend for {0} stopped unexpectedly. The WaveCrux output says why. Close the tab and open the file again to restart it.": "{0} の WaveCrux バックエンドが予期せず停止しました。理由は WaveCrux の出力に表示されています。再起動するには、タブを閉じてファイルをもう一度開いてください。"
 }

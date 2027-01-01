@@ -49,13 +49,33 @@ export const STDERR_TAIL_LINES = 20;
  */
 export const BACKEND_START_TIMEOUT_MS = 15_000;
 
+/** How the process ended, as data: an exit code, a signal, or a spawn error. */
+export type BackendExit =
+  | { readonly kind: 'exit'; readonly code: number }
+  | { readonly kind: 'signal'; readonly signal: string }
+  | { readonly kind: 'error'; readonly message: string };
+
+/**
+ * Why the connection ended, as data. The extension builds the user's
+ * notification from whole localized sentences keyed on [kind]; the English
+ * words (and the stderr tail) stay in the output channel and the `ended`
+ * message's `detail`. `protocol` is the process printing something that is
+ * not the protocol (a banner, another major, an oversized frame); `start` is
+ * a process that never started (a spawn error, no preamble in time).
+ */
+export type BackendEndReason =
+  | { readonly kind: 'exit'; readonly code: number }
+  | { readonly kind: 'signal'; readonly signal: string }
+  | { readonly kind: 'protocol' }
+  | { readonly kind: 'start' };
+
 /** What the relay needs from the backend process. */
 export interface BackendProcess {
   write(bytes: Uint8Array): void;
   onStdout(listener: (chunk: Uint8Array) => void): void;
   onStderr(listener: (chunk: Uint8Array) => void): void;
   /** Once, when the process has exited or failed to start. */
-  onExit(listener: (description: string) => void): void;
+  onExit(listener: (exit: BackendExit) => void): void;
   kill(): void;
 }
 
@@ -72,8 +92,11 @@ export interface BackendRelayOptions {
   readonly post: (message: BackendMessage) => PromiseLike<boolean> | boolean;
   /** The output channel. */
   readonly log: (line: string) => void;
-  /** Told once when the connection ends for any reason but [BackendRelay.dispose]. */
-  readonly onEnded?: (detail: string) => void;
+  /**
+   * Told once when the connection ends for any reason but [BackendRelay.dispose],
+   * with the reason as data and never a sentence.
+   */
+  readonly onEnded?: (reason: BackendEndReason) => void;
   /** Overrides [BACKEND_START_TIMEOUT_MS]. */
   readonly startTimeoutMs?: number;
 }
@@ -114,21 +137,22 @@ export class BackendRelay {
     const startTimeoutMs = options.startTimeoutMs ?? BACKEND_START_TIMEOUT_MS;
     this.startTimer = setTimeout(() => {
       this.startTimer = undefined;
-      this.end(`the backend did not start within ${Math.round(startTimeoutMs / 1000)} s`);
+      this.end(`the backend did not start within ${Math.round(startTimeoutMs / 1000)} s`, { kind: 'start' });
     }, startTimeoutMs);
     // The watch must not keep a test run or a shutting-down host alive.
     this.startTimer.unref();
     const { process } = options;
     process.onStdout((chunk) => this.fromProcess(chunk));
     process.onStderr((chunk) => this.fromStderr(chunk));
-    process.onExit((description) => {
+    process.onExit((exit) => {
       try {
         this.reader.end();
       } catch (error) {
-        this.end(messageOf(error));
+        // Only before the preamble: text that never became it is a banner.
+        this.end(messageOf(error), { kind: 'protocol' });
         return;
       }
-      this.end(description);
+      this.end(describeExit(exit), reasonOf(exit));
     });
   }
 
@@ -205,7 +229,7 @@ export class BackendRelay {
     try {
       frames = this.reader.push(chunk);
     } catch (error) {
-      this.end(messageOf(error));
+      this.end(messageOf(error), { kind: 'protocol' });
       return;
     }
     if (this.reader.started) this.settleStart();
@@ -227,8 +251,11 @@ export class BackendRelay {
     }
   }
 
-  /** Ends the connection: the webview is told why, and the process is stopped. */
-  private end(description: string): void {
+  /**
+   * Ends the connection: the webview is told why in English words (the log's),
+   * [BackendRelayOptions.onEnded] gets [reason], and the process is stopped.
+   */
+  private end(description: string, reason: BackendEndReason): void {
     if (this.ended) return;
     this.ended = true;
     const tail = this.stderrPartial.trim();
@@ -241,7 +268,7 @@ export class BackendRelay {
     this.settleStart(detail);
     if (this.disposed) return;
     this.postEnded(detail);
-    this.options.onEnded?.(detail);
+    this.options.onEnded?.(reason);
   }
 
   private stop(): void {
@@ -282,6 +309,29 @@ function asBytes(value: unknown): Uint8Array | undefined {
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
   if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   return undefined;
+}
+
+/** The English words for [exit], for the output channel and the `ended` detail. */
+function describeExit(exit: BackendExit): string {
+  switch (exit.kind) {
+    case 'exit':
+      return `the backend exited with code ${exit.code}`;
+    case 'signal':
+      return `the backend stopped (${exit.signal})`;
+    case 'error':
+      return `the backend did not start: ${exit.message}`;
+  }
+}
+
+function reasonOf(exit: BackendExit): BackendEndReason {
+  switch (exit.kind) {
+    case 'exit':
+      return { kind: 'exit', code: exit.code };
+    case 'signal':
+      return { kind: 'signal', signal: exit.signal };
+    case 'error':
+      return { kind: 'start' };
+  }
 }
 
 function messageOf(error: unknown): string {
