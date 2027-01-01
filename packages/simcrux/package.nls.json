@@ -1,6 +1,6 @@
 {
   "extension.displayName": "SimCrux: RTL Regressions in the Test Explorer",
-  "extension.description": "Turn simcrux.yaml into a VSCode test tree, run regressions as a task, keep the five SymbiYosys verdicts distinct, and open a failing proof's counterexample in a waveform tab beside it.",
+  "extension.description": "Turn simcrux.yaml into a VSCode test tree, run regressions as a task, keep the five SBY verdicts distinct, and open a failing proof's counterexample in a waveform tab beside it.",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "Send Selection to Crux App",
   "crux.command.highlightSelectionInPeer.title": "Highlight Selection in Crux App",

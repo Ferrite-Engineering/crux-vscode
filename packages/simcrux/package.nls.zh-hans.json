@@ -1,6 +1,6 @@
 {
   "extension.displayName": "SimCrux：测试资源管理器中的 RTL 回归测试",
-  "extension.description": "把 simcrux.yaml 变成 VSCode 测试树，以任务方式运行回归测试，区分 SymbiYosys 的五种判定，并在旁边的波形标签页中打开失败证明的反例。",
+  "extension.description": "把 simcrux.yaml 变成 VSCode 测试树，以任务方式运行回归测试，区分 SBY 的五种判定，并在旁边的波形标签页中打开失败证明的反例。",
   "crux.command.category": "EDACrux",
   "crux.command.sendSelectionToPeer.title": "将所选内容发送到 Crux 应用",
   "crux.command.highlightSelectionInPeer.title": "在 Crux 应用中高亮所选内容",

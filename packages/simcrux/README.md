@@ -1,9 +1,9 @@
-# SimCrux — RTL Regressions in the Test Explorer
+# SimCrux: RTL Regressions in the Test Explorer
 
 **A failing formal property should not end at a log line and a file path.**
 
 SimCrux puts your RTL regression in VSCode's Test Explorer, runs it as a task,
-and — when a bounded proof fails — opens the counterexample trace in a waveform
+and, when a bounded proof fails, opens the counterexample trace in a waveform
 tab **beside** the failing property. That last step is the reason this extension
 exists.
 
@@ -24,32 +24,32 @@ see the shape of the regression without waiting for it.
 counterexample on the result row. One command opens that VCD in the WaveCrux
 tab next to the test tree, so the property and the trace that refutes it are on
 screen together. If WaveCrux is not installed you get a sentence saying so and a
-link — not a broken command. If the trace was recorded on a CI farm and is not
+link, not a broken command. If the trace was recorded on a CI farm and is not
 on this machine, it says that instead of opening an empty editor.
 
-**The formal verdict survives.** Five SymbiYosys outcomes collapse into VSCode's
+**The formal verdict survives.** Five SBY outcomes collapse into VSCode's
 single `TestStatus.fail`. A tree driven by status alone would render
-*counterexample found* and *the engine could not decide* identically — which is
+*counterexample found* and *the engine could not decide* identically, which is
 the difference between "you have a bug" and "you have no answer". The verdict is
 carried into the item description, into a filterable `TestTag`, and into the
 failure message. Only a genuine refutation ever offers a counterexample.
 
 **Run it from here.** A `simcrux` task type runs `simcrux <config> --ci`, which
 is what writes the results file the tree reads. Simulator output is linked:
-source references like `tb.sv:128:7` and SymbiYosys trace announcements become
+source references like `tb.sv:128:7` and SBY trace announcements become
 clickable in the terminal.
 
 ## Getting started
 
 1. Open a workspace containing a `simcrux.yaml`.
-2. Open the Test Explorer — the suites and tests are already there.
+2. Open the Test Explorer: the suites and tests are already there.
 3. Run the `simcrux` task, or run your regression however you normally do.
 4. Right-click a failing formal property → **Open Counterexample in WaveCrux**.
 
 ## Part of a suite that talks to itself
 
 SimCrux, WaveCrux, LintCrux and NetCrux speak **CXP**, a cross-process peer
-protocol — so this window can be a peer of a running *desktop* Crux session, not
+protocol, so this window can be a peer of a running *desktop* Crux session, not
 only of other extensions. Your VSCode window is one CXP peer no matter how many
 of the four you install: one identity, one manifest, one heartbeat.
 
@@ -79,14 +79,14 @@ pack to get all four at once.
 | Highlight Selection in Crux App | `edacrux.highlightSelectionInPeer` |
 | Open Capabilities Panel | `edacrux.openCapabilitiesPanel` |
 
-## What this extension does not do — stated plainly
+## What this extension does not do
 
 - **No run history.** Flakiness detection, trends, run-to-run comparison, and
   any view of a CI fleet or simulation farm need a database rather than a file
   in a workspace. That is [SimCrux Desktop](https://simcrux.app/)'s job, and
   **Open This Project in SimCrux Desktop** is the handoff.
 - **One config per window.** The CLI takes one config per run, so the test tree,
-  the task and the counterexample handoff all agree on which — rather than
+  the task and the counterexample handoff all agree on which, rather than
   quietly disagreeing.
 - **Restricted workspaces.** It runs with limited support in a folder you
   have not trusted. The test tree still shows the results already saved in the
@@ -105,7 +105,7 @@ Off unless *you* have VSCode telemetry on. The extension checks
 
 ## Localization
 
-English, 简体中文, 日本語 and 한국어 — hand-translated, commands and settings
+English, 简体中文, 日本語 and 한국어. Hand-translated, commands and settings
 included.
 
 ---
@@ -114,7 +114,7 @@ included.
 
 | Extension | What it is for |
 |---|---|
-| [WaveCrux](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.wavecrux) | Nine protocol decoders, X-trace, waveform diff, FSM views — on VCD/FST/GHW in an editor tab |
+| [WaveCrux](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.wavecrux) | Nine protocol decoders, X-trace, waveform diff, FSM views, on VCD/FST/GHW in an editor tab |
 | [LintCrux](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.lintcrux) | RTL lint results as Problems-panel diagnostics, with waivers filed from a quick fix |
 | [NetCrux](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.netcrux) | "What drives this signal?" on a selection, resolved through the stems index |
 | [EDACrux Suite](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.edacrux) | All four, installed together |

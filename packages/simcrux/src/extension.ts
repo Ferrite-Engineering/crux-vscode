@@ -12,7 +12,7 @@
  *
  * - enumerates `simcrux.yaml`'s suites and tests into a `TestController`,
  *   and decorates them from the `results.ndjson` a `--ci` run writes;
- * - **preserves the formal verdict**: five SymbiYosys outcomes share one
+ * - **preserves the formal verdict**: five SBY outcomes share one
  *   `TestStatus.fail` by design, and `formal/verdict.ts` carries
  *   `riscv.formal.verdict` into the item description, a filterable tag,
  *   and the failure message so "counterexample found" and "the engine did

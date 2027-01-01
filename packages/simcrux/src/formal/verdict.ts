@@ -4,7 +4,7 @@
  *
  * ### The problem, stated once
  *
- * SymbiYosys reports six outcomes. **Five of them map to one
+ * SBY reports six outcomes. **Five of them map to one
  * `TestStatus.fail`, by design** (`riscv_formal_verdict.dart`): `unknown`
  * would hand the verdict back to the exit code, and `vacuous` would delete
  * the work directory holding the counterexample VCD, so every non-`PASS`
@@ -19,7 +19,7 @@
  * - the **engine could not decide** — nothing was proved and nothing was
  *   refuted;
  * - the engine's **own solver budget expired**;
- * - **SymbiYosys errored** and the proof never ran at all;
+ * - **SBY errored** and the proof never ran at all;
  * - **no verdict was reported** — the trap: `sby` exited 0 having
  *   concluded nothing.
  *
@@ -175,7 +175,7 @@ export function verdictSummary(row: SimTestRow, verdict: RiscvFormalVerdict): st
     case 'TIMEOUT':
       return vscode.l10n.t('the solver budget expired');
     case 'ERROR':
-      return vscode.l10n.t('SymbiYosys errored; the proof never ran');
+      return vscode.l10n.t('SBY errored; the proof never ran');
     case 'NO_OUTCOME':
       return vscode.l10n.t('no verdict reported');
   }
@@ -189,7 +189,7 @@ export function verdictSummary(row: SimTestRow, verdict: RiscvFormalVerdict): st
  * to. Wall time always carries its provenance for the same reason.
  */
 export function verdictDetail(row: SimTestRow, verdict: RiscvFormalVerdict): readonly string[] {
-  const lines: string[] = [vscode.l10n.t('SymbiYosys verdict: {0}', verdict)];
+  const lines: string[] = [vscode.l10n.t('SBY verdict: {0}', verdict)];
 
   const check = row.metrics[FORMAL_METRICS.check];
   if (check !== undefined) lines.push(vscode.l10n.t('Check: {0}', check));
@@ -229,7 +229,7 @@ export function verdictDetail(row: SimTestRow, verdict: RiscvFormalVerdict): rea
   if (unresolved !== undefined) {
     lines.push(
       vscode.l10n.t(
-        'SymbiYosys announced a counterexample trace at {0}, but SimCrux could not find that file. There is nothing to open.',
+        'SBY announced a counterexample trace at {0}, but SimCrux could not find that file. There is nothing to open.',
         unresolved,
       ),
     );

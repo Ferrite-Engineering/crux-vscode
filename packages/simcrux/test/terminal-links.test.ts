@@ -14,7 +14,7 @@ function covered(line: string, index = 0): string {
   return link === undefined ? '' : line.slice(link.startIndex, link.startIndex + link.length);
 }
 
-describe('detectSimTerminalLinks — SymbiYosys trace announcements', () => {
+describe('detectSimTerminalLinks: SBY trace announcements', () => {
   it('claims the VCD in "Writing trace to VCD file:"', () => {
     const line = 'SBY 12:34:11 [insn_sub_ch0] engine_0: ##   0:00:07  Writing trace to VCD file: engine_0/trace.vcd';
     expect(only(line)?.target).toEqual({ kind: 'trace', path: 'engine_0/trace.vcd' });

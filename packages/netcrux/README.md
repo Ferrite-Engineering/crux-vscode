@@ -1,4 +1,4 @@
-# NetCrux — Netlist Driver Tracing
+# NetCrux: Netlist Driver Tracing
 
 **See a Yosys netlist as a schematic without leaving the editor, and ask "what
 drives this?" with the cursor already on the signal.**
@@ -127,7 +127,7 @@ a running NetCrux desktop about the code under the cursor: **What Drives This?
 **What Drives This? (NetCrux)**, on the editor context menu for Verilog,
 SystemVerilog and VHDL.
 
-1. Takes your selection — or the word under the caret.
+1. Takes your selection, or the word under the caret.
 2. Resolves it to a hierarchical element path through the **stems index**, the
    same source-to-netlist mapping the rest of the suite uses. When a bare
    identifier matches more than one path, it **asks** rather than guessing.
@@ -139,7 +139,7 @@ netlist index in the workspace at all, a name the index does not contain, a peer
 that never acknowledges, a peer whose socket is unreachable, and a peer that
 declines all say what happened. If no
 NetCrux is running but it is installed, the extension **offers to launch it**.
-If it is not installed, you get one honest sentence and one link.
+If it is not installed, you get one sentence saying so and one link.
 
 ### Show in Schematic: what did these lines become?
 
@@ -193,7 +193,7 @@ for example a Coq one, choose with `files.associations` in your settings.
 
 This is the part an in-editor extension API structurally cannot do. **CXP** is a
 cross-process peer protocol, so the target is a real NetCrux desktop
-application, on your machine, over loopback — with its full schematic canvas,
+application, on your machine, over loopback, with its full schematic canvas,
 its layout engine, and your netlist already loaded. The editor is where you ask
 the question; the schematic is where the answer is worth looking at.
 
@@ -201,7 +201,7 @@ Discovery is on demand. There is no background poller added by this extension:
 the manifest directory is scanned once, at the moment you invoke the command.
 
 Your VSCode window is one CXP peer no matter how many of the four extensions you
-install — one identity, one manifest, one heartbeat, capabilities composed from
+install: one identity, one manifest, one heartbeat, capabilities composed from
 whatever is installed.
 
 Install the [**EDACrux Suite**](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.edacrux)
@@ -273,7 +273,7 @@ inside the preview sends nothing of its own and checks for no updates.
 
 ## Localization
 
-English, 简体中文, 日本語 and 한국어 — hand-translated, commands and settings
+English, 简体中文, 日本語 and 한국어. Hand-translated, commands and settings
 included.
 
 ---
@@ -282,7 +282,7 @@ included.
 
 | Extension | What it is for |
 |---|---|
-| [WaveCrux](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.wavecrux) | Nine protocol decoders, X-trace, waveform diff, FSM views — on VCD/FST/GHW in an editor tab |
+| [WaveCrux](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.wavecrux) | Nine protocol decoders, X-trace, waveform diff, FSM views, on VCD/FST/GHW in an editor tab |
 | [LintCrux](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.lintcrux) | RTL lint results as Problems-panel diagnostics, with waivers filed from a quick fix |
 | [SimCrux](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.simcrux) | RTL regressions in the Test Explorer; a failing proof's counterexample opens in a waveform tab beside it |
 | [EDACrux Suite](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.edacrux) | All four, installed together |

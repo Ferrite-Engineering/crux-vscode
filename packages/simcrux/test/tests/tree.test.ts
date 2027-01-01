@@ -127,7 +127,7 @@ describe('buildSimTestTree — the formal verdict survives into the tree', () =>
   it('puts the verdict detail in the message, with the depth pair', () => {
     const messages = nodeById(demoTree(), 'insn/insn_sub_counterexample')?.messages ?? [];
     expect(messages[0]).toContain('counterexample at step 7');
-    expect(messages).toContain('SymbiYosys verdict: FAIL');
+    expect(messages).toContain('SBY verdict: FAIL');
     expect(messages).toContain('Depth: reached 7 of 20 configured');
     expect(messages).toContain('Engine: smtbmc boolector');
   });
@@ -286,7 +286,7 @@ describe('buildRunReport', () => {
     const entry = buildRunReport(demoTree()).find(
       (candidate) => candidate.id === 'pc_fwd/pc_fwd_unknown',
     );
-    expect(entry?.messages.join('\n')).toContain('SymbiYosys verdict: UNKNOWN');
+    expect(entry?.messages.join('\n')).toContain('SBY verdict: UNKNOWN');
   });
 });
 

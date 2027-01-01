@@ -1,11 +1,11 @@
-# LintCrux — RTL Lint and Waivers
+# LintCrux: RTL Lint and Waivers
 
 **A lint report you have to leave the editor to read is a lint report nobody
 reads.**
 
-LintCrux turns your RTL lint results into ordinary VSCode diagnostics —
-squiggles in your own Verilog and VHDL, entries in the Problems panel, filterable
-by the engine-namespaced rule id — and lets you waive a violation from a quick
+LintCrux turns your RTL lint results into ordinary VSCode diagnostics
+(squiggles in your own Verilog and VHDL, entries in the Problems panel, filterable
+by the engine-namespaced rule id) and lets you waive a violation from a quick
 fix, writing into the same waiver file the LintCrux Pro application reads.
 
 - **Registries:** [Marketplace](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.lintcrux)
@@ -16,7 +16,7 @@ fix, writing into the same waiver file the LintCrux Pro application reads.
 
 ## How it works
 
-Run LintCrux however you already run it — locally, in a pre-commit hook, in CI —
+Run LintCrux however you already run it (locally, in a pre-commit hook, in CI)
 and point the extension at the results file:
 
 ```bash
@@ -36,11 +36,11 @@ a CI artifact.
 ## Waive from the editor, into the real waiver store
 
 A quick fix on any violation files a waiver scoped either to that line or to
-that rule in that file. It writes `.lintcrux-waivers.json` — v1 schema, same
-fields, same atomic write — and the output is **byte-identical to what the
+that rule in that file. It writes `.lintcrux-waivers.json` (v1 schema, same
+fields, same atomic write) and the output is **byte-identical to what the
 LintCrux Pro application produces**. That was verified against the real Dart waiver
 store, not assumed from the schema. The squiggle disappears immediately, and
-LintCrux Pro — desktop and CLI — applies the waiver as one of its own. (Managed
+LintCrux Pro, desktop and CLI, applies the waiver as one of its own. (Managed
 waivers are a LintCrux Pro feature; the free LintCrux app does not read this file.)
 
 Set `edacrux.lint.waiverAuthor` to control the recorded author; left empty it
@@ -49,7 +49,7 @@ uses the OS user name, exactly as the application does.
 ## Part of a suite that talks to itself
 
 LintCrux, WaveCrux, SimCrux and NetCrux speak **CXP**, a cross-process peer
-protocol — which means this window can be a peer of a running LintCrux, NetCrux
+protocol, which means this window can be a peer of a running LintCrux, NetCrux
 or WaveCrux *desktop* session, not just of other extensions. Your VSCode window
 is one CXP peer no matter how many of the four you install: one identity, one
 manifest, one heartbeat, capabilities composed from whatever is installed.
@@ -77,14 +77,14 @@ pack to get all four at once.
 | Highlight Selection in Crux App | `edacrux.highlightSelectionInPeer` |
 | Open Capabilities Panel | `edacrux.openCapabilitiesPanel` |
 
-## What this extension does not do — stated plainly
+## What this extension does not do
 
 - **It does not run the linter.** It reads results. Running the tool is your
   build's job, and keeping it there is what makes the extension predictable.
 - **It is not a triage dashboard.** What is *new* since the last run, which
   waivers are in force across the design, and how counts are trending need a run
-  history — that is [LintCrux Desktop](https://lintcrux.app/)'s job, and the
-  **Triage This Design in LintCrux Desktop** command is the honest handoff
+  history. That is [LintCrux Desktop](https://lintcrux.app/)'s job, and the
+  **Triage This Design in LintCrux Desktop** command is the handoff
   rather than a shrunken dashboard in a sidebar.
 - **Restricted workspaces.** It runs with limited support in a folder you
   have not trusted. Lint results still become diagnostics and waivers can
@@ -102,7 +102,7 @@ Off unless *you* have VSCode telemetry on. The extension checks
 
 ## Localization
 
-English, 简体中文, 日本語 and 한국어 — hand-translated, commands and settings
+English, 简体中文, 日本語 and 한국어. Hand-translated, commands and settings
 included.
 
 ---
@@ -111,7 +111,7 @@ included.
 
 | Extension | What it is for |
 |---|---|
-| [WaveCrux](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.wavecrux) | Nine protocol decoders, X-trace, waveform diff, FSM views — on VCD/FST/GHW in an editor tab |
+| [WaveCrux](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.wavecrux) | Nine protocol decoders, X-trace, waveform diff, FSM views, on VCD/FST/GHW in an editor tab |
 | [SimCrux](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.simcrux) | RTL regressions in the Test Explorer; a failing proof's counterexample opens in a waveform tab beside it |
 | [NetCrux](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.netcrux) | "What drives this signal?" on a selection, resolved through the stems index |
 | [EDACrux Suite](https://marketplace.visualstudio.com/items?itemName=ferrite-engineering.edacrux) | All four, installed together |

@@ -1,11 +1,11 @@
-# WaveCrux — Waveform Analysis for RTL
+# WaveCrux: Waveform Analysis for RTL
 
 **The waveform is not the hard part. Working out what the waveform means is.**
 
 WaveCrux puts a full debug-analysis layer in a VSCode tab: nine protocol
 decoders with a transaction table, X-trace to find where an unknown came from,
 waveform diff across two runs, FSM state views, and switching-activity
-analysis. Then it connects that tab to the rest of your toolchain — including
+analysis. Then it connects that tab to the rest of your toolchain, including
 the tools that are not running inside your editor.
 
 Open a `.vcd`, `.fst`, `.ghw`, `.lxt` or `.lxt2` and it opens here, in an
@@ -20,7 +20,7 @@ editor tab, beside the RTL that produced it.
 ## The analysis layer
 
 Everything below ships in the extension. No account, no key, no separate
-download — it is the WaveCrux open-core build, embedded.
+download: it is the WaveCrux open-core build, embedded.
 
 | | |
 |---|---|
@@ -28,13 +28,13 @@ download — it is the WaveCrux open-core build, embedded.
 | **X-trace** | Walk an `x` backwards to the driver that produced it, instead of scrolling until you spot the transition. |
 | **Waveform diff** | Two runs side by side, with the divergence found for you. "It passed yesterday" becomes a timestamp. |
 | **FSM state visualization** | State encodings rendered as states, and the transition you did not expect made visible. |
-| **Switching activity** | Which nets are actually toggling, and how much — the input to a power conversation, or to finding a runaway clock. |
+| **Switching activity** | Which nets are actually toggling, and how much: the input to a power conversation, or to finding a runaway clock. |
 | **Multi-signal pattern search** | Search for a *condition across several signals*, not one value on one signal. |
 | **cocotb log correlation** | Line up a cocotb run's log against the trace it produced. |
 | **GTKWave `.gtkw` import** | Bring your existing saved sessions across. Signal order, groups, and radices survive the move. |
 
 Rendering, navigation, formatting and netlist search are table stakes and are
-built on [wellen](https://github.com/ekiwi/wellen) compiled to WebAssembly —
+built on [wellen](https://github.com/ekiwi/wellen) compiled to WebAssembly,
 the same parsing engine several other open-source viewers use. We are not
 claiming to draw a nicer square wave. The claim is everything above.
 
@@ -43,8 +43,8 @@ claiming to draw a nicer square wave. The claim is everything above.
 - **Real editor integration.** A `CustomReadonlyEditorProvider`, so waveforms
   are tabs: they split, they go to a second editor group, they restore with
   the window, and `workbench.editorAssociations` works on them.
-- **Live theme bridge.** The viewer follows your VSCode theme — light, dark and
-  high-contrast — with a WCAG contrast floor enforced on signal colours, so a
+- **Live theme bridge.** The viewer follows your VSCode theme (light, dark and
+  high-contrast) with a WCAG contrast floor enforced on signal colours, so a
   high-contrast theme does not produce an unreadable trace.
 - **Large files stream.** Bytes reach the viewer in 4 MiB chunks rather than as
   one allocation, with a 256 MiB ceiling. Cold start measured at 246–406 ms.
@@ -54,7 +54,7 @@ claiming to draw a nicer square wave. The claim is everything above.
   files are read there and only what the viewer draws crosses the connection,
   so the 256 MiB ceiling does not apply to them. The same goes for WSL, dev
   containers and VS Code on a Linux desktop.
-- **RTL value annotation** — *the feature that is better here than on the
+- **RTL value annotation:** *the feature that is better here than on the
   desktop.* Turn it on and signal values from the waveform render as inline
   decorations in your own Verilog/VHDL, following the waveform cursor. The
   desktop app needs a second pane for this; in an editor, your source is
@@ -74,7 +74,7 @@ claiming to draw a nicer square wave. The claim is everything above.
 
 WaveCrux, LintCrux, SimCrux and NetCrux speak **CXP**, a cross-process peer
 protocol. That is the part an in-editor extension API cannot do: CXP reaches
-the desktop applications, on the same machine, over loopback — so a running
+the desktop applications, on the same machine, over loopback, so a running
 NetCrux or LintCrux desktop session is a peer of this window.
 
 Your VSCode window is **one** CXP peer no matter how many of the four
@@ -330,7 +330,7 @@ them.
 | `onDidAddVariable`, `onDidRemoveVariable` | `viewer.onDidAddSignal`, `viewer.onDidRemoveSignal` | one event per change, with every path it added or removed |
 | `addSignalValueLink`, `netlistId`, `msb`/`lsb` | none | not in version 1 |
 
-## What this extension does not do — stated plainly
+## What this extension does not do
 
 - **FSDB is refused, with an explanation.** `.fsdb` requires Synopsys libraries
   that cannot be redistributed. The extension tells you that instead of failing
@@ -362,7 +362,7 @@ telemetry off in VSCode turns it off here immediately.
 
 ## Localization
 
-English, 简体中文, 日本語 and 한국어 — hand-translated, commands and settings
+English, 简体中文, 日本語 and 한국어. Hand-translated, commands and settings
 included.
 
 ---

@@ -90,7 +90,7 @@ describe('verdictSummary — five failures, five different sentences', () => {
   });
 
   it('gives the five TestStatus.fail verdicts five distinct descriptions', () => {
-    // THE constraint: five SymbiYosys verdicts share one TestStatus.fail
+    // THE constraint: five SBY verdicts share one TestStatus.fail
     // by design, and this is what stops the tree collapsing them.
     const values = Object.values(summaries());
     expect(new Set(values).size).toBe(5);
@@ -137,7 +137,7 @@ describe('verdictTagId', () => {
 
 describe('verdictDetail', () => {
   it('names the verdict on the first line', () => {
-    expect(verdictDetail(formalRow('UNKNOWN'), 'UNKNOWN')[0]).toBe('SymbiYosys verdict: UNKNOWN');
+    expect(verdictDetail(formalRow('UNKNOWN'), 'UNKNOWN')[0]).toBe('SBY verdict: UNKNOWN');
   });
 
   it('reports depth as the reached/configured PAIR, not one number', () => {

@@ -33,7 +33,7 @@
  * **`timeout` → `errored`, not `failed`.** `TestStatus.timeout` means
  * *SimCrux killed the job* — its own per-test timer, `SIGTERM` then
  * `SIGKILL`. Nothing was learned about the design. (Note this is a
- * different fact from a SymbiYosys `TIMEOUT` verdict, which is the
+ * different fact from an SBY `TIMEOUT` verdict, which is the
  * engine's own budget expiring and arrives as `TestStatus.fail`; the two
  * are deliberately kept apart on the Dart side and stay apart here.)
  *

@@ -19,6 +19,10 @@
 //      stranger inside this monorepo's internals — or on a 404 whenever the
 //      repository is not publicly readable. Listing READMEs therefore use
 //      absolute URLs to public destinations, and this is what keeps that true.
+//   4. The listing README and the listing strings follow the suite's copy
+//      rules (no em dashes, no "honest" framing or "stated plainly", SBY
+//      rather than its old name). Nothing else reads them before a stranger
+//      does.
 //
 // Usage: node tool/verify-listing.mjs
 
@@ -199,6 +203,7 @@ function checkLocalizedCopy(pkg, manifest, pkgDir) {
         fail(pkg, `${path.basename(file)} has no "${key}"`);
         continue;
       }
+      checkCopy(pkg, `${path.basename(file)} "${key}"`, value);
       if (locale === '') {
         english[key] = value;
       } else if (value === english[key]) {
@@ -241,6 +246,30 @@ function checkReadme(pkg, pkgDir) {
         '(the Marketplace rewrites them against the repository, which a listing reader should not be sent into)',
     );
   }
+
+  checkCopy(pkg, 'README.md', body);
+}
+
+/**
+ * The suite's copy rules for anything a user reads: no em dashes, no
+ * "honest" framing or meta-commentary such as "stated plainly", and the
+ * formal tool is called SBY. The listing README and the listing strings are
+ * the first copy a stranger reads, and nothing else in CI reads them.
+ */
+const BANNED_COPY = [
+  { pattern: /\u2014/, why: 'an em dash (use a colon, comma, parentheses or a new sentence)' },
+  { pattern: /stated plainly/i, why: '"stated plainly" (meta-commentary)' },
+  { pattern: /\bhonest(ly)?\b/i, why: '"honest" framing' },
+  { pattern: /SymbiYosys/, why: '"SymbiYosys" (the suite says SBY)' },
+];
+
+function checkCopy(pkg, where, text) {
+  const lines = text.split('\n');
+  lines.forEach((line, index) => {
+    for (const { pattern, why } of BANNED_COPY) {
+      if (pattern.test(line)) fail(pkg, `${where}:${index + 1} has ${why}`);
+    }
+  });
 }
 
 /**
@@ -287,5 +316,5 @@ if (failures.length > 0) {
 console.log(
   `listing: all ${PACKAGES.length} listings carry a 128x128 icon, a gallery banner, ` +
     'valid categories/keywords, an absolute-linked README, the root LICENSE, ' +
-    'and translated copy in all four locales.',
+    'translated copy in all four locales, and listing copy within the copy rules.',
 );
