@@ -155,7 +155,7 @@ jobs:
         with:
           channel: stable
           # The suite's pin; bumped with every other Flutter job.
-          flutter-version: "3.47.7"
+          flutter-version: "3.50.4"
           cache: true
       - name: Resolve crux-shared's packages
         working-directory: .ci/crux-shared

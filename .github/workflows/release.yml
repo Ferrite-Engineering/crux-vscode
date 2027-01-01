@@ -42,7 +42,7 @@ env:
   NODE_VERSION: "22.14.0"
   # Flutter is pinned to the same version every suite workflow uses; bump it
   # in the same commit as the products do.
-  FLUTTER_VERSION: "3.47.7"
+  FLUTTER_VERSION: "3.50.4"
   # The open-core refs the embedded web payloads are built from. A VSIX must
   # embed a known product version, not main, so these are release tags: BUMP
   # BOTH when a release moves to a new product version (they must match the
