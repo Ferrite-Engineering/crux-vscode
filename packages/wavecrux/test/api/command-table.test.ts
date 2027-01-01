@@ -62,6 +62,35 @@ describe('the README API table', () => {
   });
 });
 
+describe('the README on which events a caller hears for its own calls', () => {
+  // The service suppresses selection and cursor events for changes an API
+  // call made (viewer-service.test.ts), but emits the signal-list events for
+  // every `crux.item_added` and `crux.item_removed` notice, the caller's own
+  // `addSignals`, `removeSignals` and `loadViewerState` included
+  // (exports.test.ts). The table says so; the bullet under it must agree.
+  const start = readme.indexOf('Details that matter:');
+  const end = readme.indexOf('\n#', start);
+  const bullets = readme
+    .slice(start, end < 0 ? undefined : end)
+    .split('\n- ')
+    .map((bullet) => bullet.replace(/\s+/g, ' '));
+  const ownCall = bullets.find((bullet) => bullet.includes('your own call'));
+
+  it('limits the user-only rule to selection and cursor events', () => {
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(ownCall).toBeDefined();
+    expect(ownCall).toMatch(/^\*\*Selection and cursor events report the user\*\*/);
+    expect(bullets.some((bullet) => bullet.startsWith('**Events report the user**'))).toBe(false);
+  });
+
+  it("says the signal-list events report the caller's own changes, as the table does", () => {
+    expect(ownCall).toContain('`onDidAddSignal` and `onDidRemoveSignal` report every change');
+    expect(ownCall).toContain('your own `addSignals`, `removeSignals` and `loadViewerState` calls included');
+    const row = tableAfter('## For extension authors').find((cells) => (cells[0] ?? '').includes('onDidAddSignal'));
+    expect(row?.[2]).toContain('this API');
+  });
+});
+
 describe('the VaporView mapping table', () => {
   const rows = tableAfter('### From VaporView');
 

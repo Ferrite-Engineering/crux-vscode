@@ -287,10 +287,14 @@ Details that matter:
 - **Times** use the `wavecrux://` link grammar: whole ticks of the dump's
   timescale (`50000`) or a number with fs, ps, ns, us, µs, ms or s (`50ns`,
   `1.5us`). `onDidMoveCursor` reports ticks, which `setCursor` takes back.
-- **Events report the user**, in the tab, while the viewer's **Broadcast
-  selection automatically** setting is on (the default). A change your own
-  call made is reported by that call's result, not by an event; a marker
-  placement is not a selection.
+- **Selection and cursor events report the user**, in the tab, while the
+  viewer's **Broadcast selection automatically** setting is on (the default).
+  A selection or cursor move your own call made is reported by that call's
+  result, not by an event (the one exception is the tab's first cursor report
+  after a `setCursor`, as the table says); a marker placement is not a
+  selection. `onDidAddSignal` and `onDidRemoveSignal` report every change to
+  the displayed list, your own `addSignals`, `removeSignals` and
+  `loadViewerState` calls included.
 - **Values are read fresh.** Each `getValuesAtCursor` asks the viewer again,
   so a read after `setCursor`, or in an `onDidMoveCursor` listener, sees the
   cursor where it is now. Reads on one tab run one at a time.
