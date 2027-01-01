@@ -304,13 +304,15 @@ Details that matter:
   or removed, in display order, one entry per row. It is absent until the
   viewer first reports it and while more than 4096 rows are shown.
 - **A large waveform in a background tab.** To save memory, the viewer in a
-  tab holding a waveform over 64 MB is unloaded while the tab is hidden, and
+  tab holding a waveform over 64 MiB is unloaded while the tab is hidden, and
   loads again, with its cursor at the start and nothing selected, when the
   tab is shown. Meanwhile `getViewerState` answers `loaded: false` with no
   `selectedSignal`, `cursor` or `displayedSignals`. A call that acts on the
   waveform brings the tab forward (focus stays where it is) and answers once
   it has loaded again; `onDidOpenDocument` is not reported a second time. A
-  tab opened through the extension's bundled backend is never unloaded.
+  tab opened through the extension's bundled backend is not unloaded while
+  its backend is running; if the backend stops, the tab is unloaded when
+  hidden like any other.
 - **An older viewer.** `removeSignals`, `getValuesAtTime`,
   `loadViewerState` and a cursor with no signal run the viewer's own WCP
   commands over the panel's bridge. A viewer from before that answers

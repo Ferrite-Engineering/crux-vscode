@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { WAVECRUX_API_COMMANDS } from '../../src/api/types';
+import { RELEASE_CONTEXT_ABOVE_BYTES } from '../../src/editor/retention';
 
 const packageDir = new URL('../../', import.meta.url);
 const read = (name: string): string => readFileSync(fileURLToPath(new URL(name, packageDir)), 'utf8');
@@ -88,6 +89,30 @@ describe('the README on which events a caller hears for its own calls', () => {
     expect(ownCall).toContain('your own `addSignals`, `removeSignals` and `loadViewerState` calls included');
     const row = tableAfter('## For extension authors').find((cells) => (cells[0] ?? '').includes('onDidAddSignal'));
     expect(row?.[2]).toContain('this API');
+  });
+});
+
+describe('the README on a large waveform in a background tab', () => {
+  // retention.ts releases a hidden tab's context above a threshold in binary
+  // units, and waveform-editor.ts skips the release only while a backend
+  // relay is running: once the backend stops, a hidden backend tab is
+  // released like any other.
+  const start = readme.indexOf('**A large waveform in a background tab.**');
+  const end = readme.indexOf('\n- ', start);
+  const bullet = readme.slice(start, end < 0 ? undefined : end).replace(/\s+/g, ' ');
+
+  it('states the threshold in MiB, as the code measures it', () => {
+    expect(start).toBeGreaterThanOrEqual(0);
+    const mib = RELEASE_CONTEXT_ABOVE_BYTES / (1024 * 1024);
+    expect(Number.isInteger(mib)).toBe(true);
+    expect(bullet).toContain(`a waveform over ${mib} MiB`);
+    expect(bullet).not.toMatch(/\d MB\b/);
+  });
+
+  it('keeps a backend tab loaded only while its backend is running', () => {
+    expect(bullet).not.toContain('never unloaded');
+    expect(bullet).toContain('is not unloaded while its backend is running');
+    expect(bullet).toContain('if the backend stops, the tab is unloaded when hidden like any other');
   });
 });
 
