@@ -136,18 +136,15 @@ The file opens in the waveform editor (or its tab comes forward), the signal is
 added and selected, and the cursor goes to the time. The file must be a full
 local path to a `.vcd`, `.fst`, `.ghw`, `.lxt` or `.lxt2` file; anything else
 is refused with the reason, and nothing is opened in its place. A file that is
-not open in this window is opened only after you confirm it. In the editor
-panel a link with a time but no signal opens the file without moving the
-cursor.
+not open in this window is opened only after you confirm it. A link with a
+time but no signal moves the cursor there and selects nothing.
 
 ## Times and signal names in the terminal
 
 While a waveform is open, a simulator's log in the terminal links into it:
 
-- A time (`@ 50000`, `50,000 ns`, `12.5us`, `3 ps`) moves the cursor there. The
-  cursor moves through the signal selected in the waveform, so select one first
-  (a signal you add by clicking its name in the terminal counts as selected).
-  Seconds and milliseconds count only after an `@`. A bare `@` number is read in
+- A time (`@ 50000`, `50,000 ns`, `12.5us`, `3 ps`) moves the cursor there,
+  with or without a signal selected. Seconds and milliseconds count only after an `@`. A bare `@` number is read in
   the waveform's own timescale, so a log printed in a different time unit (a
   UVM log in ns over a dump in ps) needs the unit written out.
 - A signal name (`top.u_core.alu.result`) adds the signal to the waveform and
@@ -203,9 +200,10 @@ Six more commands (`wavecrux.openDocument` and the rest) are for other extension
 
 ## For extension authors
 
-Another extension can drive the WaveCrux viewer: open a waveform, add signals,
-move the cursor, read values, and hear what the user selects. The API is the
-extension's exports and six commands. Version 1; it only grows (a field or a
+Another extension can drive the WaveCrux viewer: open a waveform, add and
+remove signals, move either cursor, read values, put a saved list of signals
+back, and hear what the user selects. The API is the extension's exports and
+nine commands. Version 1; it only grows (a field or a
 method is added, never removed or changed in meaning), so test for an
 operation with `typeof viewer.<name> === 'function'`.
 
@@ -247,20 +245,24 @@ Rules every call follows:
 - **It waits for the waveform** to finish opening first (`load-failed` when
   its tab shows why it could not, `not-answered` when it took too long), and
   says so before anything else.
-- **At most 256 paths** per call. Names are full, dot separated
-  (`top.u_core.pc`).
+- **At most 256 paths** per call (4096 names in a `loadViewerState`). Names
+  are full, dot separated (`top.u_core.pc`).
 
 | Export | Command | What it does | Desktop WCP equivalent |
 |---|---|---|---|
 | `openDocument({ uri, preserveFocus? })` | `wavecrux.openDocument` | Opens the file in the WaveCrux editor (its tab comes forward when open) and answers `loaded`, `load-failed` or `not-answered`. Focus stays where it is unless `preserveFocus: false`. | `load` |
 | `getOpenDocuments()` | `wavecrux.getOpenDocuments` | `{ documents, lastActiveDocument }`. | `wavecrux.getState` (`tabs`) |
 | `addSignals({ uri?, paths, scope? })` | `wavecrux.addSignals` | Adds each signal, selects it and brings it into view; per path `shown`, `not-found` or `not-answered`. With `scope: true` each path is a scope and every variable beneath it, at any depth, is added. | `add_items`, `focus_item` |
-| `setCursor({ uri?, time, signal? })` | `wavecrux.setCursor` | Moves the primary cursor: `placed`, `placed-elsewhere` (with the viewer's reason), `needs-signal`, `signal-not-found` or `not-answered`. | `set_cursor` |
+| `setCursor({ uri?, time, signal?, which? })` | `wavecrux.setCursor` | Moves the primary cursor, through `signal` when you give one, or with `which: 'secondary'` the secondary cursor: `placed`, `placed-elsewhere` (with the viewer's reason), `signal-not-found` or `not-answered`. | `set_cursor` (`cursor: "secondary"`) |
 | `getValuesAtCursor({ uri?, paths })` | `wavecrux.getValuesAtCursor` | `answered`, with `values` (formatted as the viewer shows them) at the cursor as it is when you call, for the paths that have one, and `cursorLabel`; `not-answered` when the viewer did not answer. | `wavecrux.getValueAt` |
-| `getViewerState({ uri? })` | `wavecrux.getViewerState` | `{ uri, fileName, format, loaded, selectedSignal?, cursor? }`, or `undefined` for no waveform. | `wavecrux.getState` |
+| `getViewerState({ uri? })` | `wavecrux.getViewerState` | `{ uri, fileName, format, loaded, selectedSignal?, cursor?, displayedSignals? }`, or `undefined` for no waveform. | `wavecrux.getState`, `get_item_list` |
+| `removeSignals({ uri?, paths })` | `wavecrux.removeSignals` | Removes every row showing each path; per path `removed` (with how many `rows`) or `not-shown`. | `get_item_list`, `remove_items` |
+| `getValuesAtTime({ uri?, time, paths })` | `wavecrux.getValuesAtTime` | `answered`, with `values` as the dump stores them (bits, most significant first) at `time`, the `time` in ticks, and the paths it does not hold in `notFound`. | `wavecrux.getValueAt` |
+| `loadViewerState({ uri?, state })` | `wavecrux.loadViewerState` | Replaces the displayed signals with `state.displayedSignals`, in order, and places the primary cursor at `state.cursor.time` when it is given: per name `shown` or `not-found`, and the cursor's outcome. A state `getViewerState` returned will do. | `clear`, `add_items`, `set_cursor` |
 | `onDidChangeSelection(listener)` | | The user selected in a waveform tab: `{ uri, elements, source: 'viewer' }`. The viewer does not announce a cleared selection. | |
 | `onDidMoveCursor(listener)` | | The viewer reported a new primary cursor time: `{ uri, time, source: 'viewer' }`. The user moved the cursor, or it is the tab's first report of where the cursor is (its first, and its first after a `setCursor`). | |
 | `onDidOpenDocument(listener)`, `onDidCloseDocument(listener)` | | A waveform finished opening, or its tab closed: `{ uri }`. | |
+| `onDidAddSignal(listener)`, `onDidRemoveSignal(listener)` | | Signals were added to or removed from the viewer, by anyone (the user, a link, this API): `{ uri, paths, count }`. A reorder or a rename is not reported. | |
 
 Details that matter:
 
@@ -270,9 +272,10 @@ Details that matter:
   the exact name first and then a signal with the same last segment (so a
   netlist name finds a testbench-rooted signal), and `exact` is `false` to
   say so. A scope is matched by its exact name.
-- **The cursor moves through a signal**, because the viewer places a cursor
-  only through one: `signal` if you give it (it is added and selected too),
-  otherwise the signal selected in that tab, otherwise `needs-signal`.
+- **The cursor** moves on its own, leaving the selection as it is. Give
+  `signal` to place it through that signal, which is then added, selected
+  and brought into view too. The secondary cursor takes no `signal`.
+  `needs-signal` is no longer answered.
 - **Times** use the `wavecrux://` link grammar: whole ticks of the dump's
   timescale (`50000`) or a number with fs, ps, ns, us, µs, ms or s (`50ns`,
   `1.5us`). `onDidMoveCursor` reports ticks, which `setCursor` takes back.
@@ -283,10 +286,15 @@ Details that matter:
 - **Values are read fresh.** Each `getValuesAtCursor` asks the viewer again,
   so a read after `setCursor`, or in an `onDidMoveCursor` listener, sees the
   cursor where it is now. Reads on one tab run one at a time.
-- **Not in version 1:** removing a signal, the second cursor, a cursor
-  without a signal, saving or loading the viewer's state, values at a time
-  other than the cursor, and events for signals added or removed. Each needs
-  a new request the viewer does not answer yet.
+  `getValuesAtTime` takes exact names only (no last-segment match) and
+  gives the stored bits, not the viewer's formatting.
+- **The displayed list** in `getViewerState` is as of the last signal added
+  or removed, in display order, one entry per row. It is absent until the
+  viewer first reports it and while more than 4096 rows are shown.
+- **An older viewer.** `removeSignals`, `getValuesAtTime`,
+  `loadViewerState` and a cursor with no signal run the viewer's own WCP
+  commands over the panel's bridge. A viewer from before that answers
+  `not-answered` with a `detail` saying so.
 
 ### From VaporView's API
 
@@ -302,13 +310,17 @@ them.
 | `waveformViewer.addVariable { scopePath, name }` | `wavecrux.addSignals { paths: [scopePath + '.' + name] }` | |
 | `waveformViewer.addVariable { instancePath, recursive: true }` on a scope | `wavecrux.addSignals { paths: [instancePath], scope: true }` | always recursive |
 | `waveformViewer.revealVariableInNetlistView` | `wavecrux.addSignals` | brings the signal into view and selects it, adding it if it is not shown |
-| `waveformViewer.setMarker { time, units }` | `wavecrux.setCursor { time: time + units }` | the main marker only |
+| `waveformViewer.removeVariable { instancePath }` | `wavecrux.removeSignals { paths: [instancePath] }` | removes every row showing it |
+| `waveformViewer.setMarker { time, units }` | `wavecrux.setCursor { time: time + units }` | the main marker |
+| `waveformViewer.setMarker { time, units, markerType: 1 }` | `wavecrux.setCursor { time: time + units, which: 'secondary' }` | the alt marker |
 | `waveformViewer.getOpenDocuments` | `wavecrux.getOpenDocuments` | same shape |
-| `waveformViewer.getViewerState` | `wavecrux.getViewerState` | file, loaded, selected signal and cursor; no list of displayed signals |
-| `waveformViewer.getValuesAtTime { instancePaths }` | `wavecrux.getValuesAtCursor { paths }` | at the cursor only; one value per path |
+| `waveformViewer.getViewerState` | `wavecrux.getViewerState` | file, loaded, selected signal, cursor and `displayedSignals` |
+| `waveformViewer.getValuesAtTime { time, instancePaths }` | `wavecrux.getValuesAtTime { time, paths }` | one value per path, as the dump stores it; `wavecrux.getValuesAtCursor` reads at the cursor, formatted as the viewer shows it |
+| `loadViewerState` | `wavecrux.loadViewerState { state }` | takes `{ displayedSignals, cursor? }` as `getViewerState` returns it, not VaporView's saved file |
 | `onDidSelectSignal` | `viewer.onDidChangeSelection` | the user's selections |
 | `onDidSetMarker` | `viewer.onDidMoveCursor` | the cursor time the tab reports, in ticks |
-| `waveformViewer.removeVariable`, `loadViewerState`, `addSignalValueLink`, the alt marker, `netlistId`, `msb`/`lsb`, `onDidAddVariable`, `onDidRemoveVariable` | none | not in version 1 |
+| `onDidAddVariable`, `onDidRemoveVariable` | `viewer.onDidAddSignal`, `viewer.onDidRemoveSignal` | one event per change, with every path it added or removed |
+| `addSignalValueLink`, `netlistId`, `msb`/`lsb` | none | not in version 1 |
 
 ## What this extension does not do — stated plainly
 

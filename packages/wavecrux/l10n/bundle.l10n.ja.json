@@ -86,8 +86,8 @@
   "Paste a wavecrux:// link, or the same link in its vscode:// form.": "wavecrux:// リンク、または同じリンクの vscode:// 形式を貼り付けてください。",
   "Opened {0}, but the cursor is not at the time the link gives. The WaveCrux output says why.": "{0} を開きましたが、カーソルはリンクが示す時刻にありません。理由は WaveCrux の出力に表示されています。",
   "Opened {0}, but it has no signal named {1}.": "{0} を開きましたが、{1} という名前の信号はありません。",
-  "Opened {0}. In the editor panel a link places the cursor only when it also names a signal.": "{0} を開きました。エディターパネルでは、リンクが信号も指定している場合にのみカーソルを置きます。",
   "WaveCrux could not read {0}. The tab shows why.": "WaveCrux は {0} を読み込めませんでした。理由はタブに表示されています。",
+  "Opened {0}, but the waveform panel did not move the cursor.": "{0} を開きましたが、波形パネルはカーソルを移動しませんでした。",
   "Opened {0}, but the waveform panel did not select {1}.": "{0} を開きましたが、波形パネルは {1} を選択しませんでした。",
   "The {0} MCP server configuration is on the clipboard. Paste it into this editor's MCP settings.": "{0} の MCP サーバー設定をクリップボードにコピーしました。このエディターの MCP 設定に貼り付けてください。",
   "The {0} MCP server configuration is on the clipboard, but no {0} command-line program was found. Set {1} to its path, then copy again.": "{0} の MCP サーバー設定をクリップボードにコピーしましたが、{0} のコマンドラインプログラムが見つかりませんでした。{1} にそのパスを設定してから、もう一度コピーしてください。",
@@ -100,7 +100,6 @@
   "Move the WaveCrux cursor to {0}": "WaveCrux のカーソルを {0} に移動",
   "Add {0} to WaveCrux and select it": "{0} を WaveCrux に追加して選択",
   "The cursor in {0} is not at {1}. The WaveCrux output says why.": "{0} のカーソルは {1} にありません。理由は WaveCrux の出力に表示されています。",
-  "Select a signal in {0} first. WaveCrux moves the cursor through the selected signal.": "先に {0} で信号を選択してください。WaveCrux は選択した信号を通してカーソルを移動します。",
   "{0} has no signal or scope named {1}.": "{0} に {1} という信号またはスコープはありません。",
   "The waveform panel for {0} did not answer.": "{0} の波形パネルから応答がありませんでした。",
   "The WaveCrux backend for {0} stopped ({1}). Close the tab and open the file again to restart it.": "{0} の WaveCrux バックエンドが停止しました ({1})。再起動するには、タブを閉じてファイルをもう一度開いてください。"

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cursorPlacementOf,
   placeWaveCruxLink,
   WaveformLoadWatch,
   WaveformPanelRegistry,
@@ -8,6 +9,7 @@ import {
 } from '../../src/links/waveform-panels';
 import { WebviewHighlightTarget, type WebviewHighlightAnswer } from '../../src/webview/highlight-bridge';
 import type { HostBridgeFrame } from '../../src/webview/open-waveform';
+import { WebviewWcpRelay, type WcpRelayAnswer, type WcpRelayRequest } from '../../src/webview/wcp-relay';
 
 /** A timer the test fires by hand. */
 function manualSchedule(): { schedule: (run: () => void) => () => void; fire: () => void } {
@@ -66,6 +68,7 @@ describe('WaveformPanelRegistry', () => {
   const panel: WaveformLinkPanel = {
     highlights: { request: () => Promise.resolve({ outcome: 'honored' }) },
     load: { wait: () => Promise.resolve('loaded') },
+    wcp: { request: () => Promise.resolve({ outcome: 'ok', result: {} }) },
   };
 
   it('hands a link the panel of its own file, once it exists', async () => {
@@ -88,8 +91,13 @@ describe('WaveformPanelRegistry', () => {
 });
 
 describe('placeWaveCruxLink', () => {
-  function panelAnswering(answer: WebviewHighlightAnswer, load: 'loaded' | 'failed' | 'timeout' = 'loaded') {
+  function panelAnswering(
+    answer: WebviewHighlightAnswer,
+    load: 'loaded' | 'failed' | 'timeout' = 'loaded',
+    wcpAnswer: WcpRelayAnswer = { outcome: 'ok', result: {} },
+  ) {
     const asked: unknown[] = [];
+    const relayed: WcpRelayRequest[] = [];
     const panel: WaveformLinkPanel = {
       highlights: {
         request: (request) => {
@@ -98,8 +106,14 @@ describe('placeWaveCruxLink', () => {
         },
       },
       load: { wait: () => Promise.resolve(load) },
+      wcp: {
+        request: (request) => {
+          relayed.push(request);
+          return Promise.resolve(wcpAnswer);
+        },
+      },
     };
-    return { panel, asked };
+    return { panel, asked, relayed };
   }
 
   it('asks the panel to select the signal at the link time, in both time keys', async () => {
@@ -137,9 +151,53 @@ describe('placeWaveCruxLink', () => {
     expect([...failed.asked, ...slow.asked]).toEqual([]);
   });
 
-  it('opens a file alone, and says a time with no signal places no cursor', async () => {
+  it('opens a file alone, asking nothing', async () => {
+    const { panel, asked, relayed } = panelAnswering({ outcome: 'honored' });
     expect(await placeWaveCruxLink({}, undefined)).toEqual({ kind: 'opened' });
-    expect(await placeWaveCruxLink({ time: '5ns', timePs: 5000 }, undefined)).toEqual({ kind: 'time-needs-signal' });
+    expect(await placeWaveCruxLink({}, panel)).toEqual({ kind: 'opened' });
+    expect([...asked, ...relayed]).toEqual([]);
+  });
+
+  it('places the cursor for a time with no signal with the app\'s set_cursor, once the waveform loaded', async () => {
+    const { panel, asked, relayed } = panelAnswering({ outcome: 'honored' });
+    expect(await placeWaveCruxLink({ time: '5ns', timePs: 5000 }, panel)).toEqual({ kind: 'cursor-placed' });
+    expect(relayed).toEqual([{ command: 'set_cursor', time: '5ns' }]);
+    expect(asked).toEqual([]);
+    const failed = panelAnswering({ outcome: 'honored' }, 'failed');
+    expect(await placeWaveCruxLink({ time: '5ns' }, failed.panel)).toEqual({ kind: 'load-failed' });
+    expect(failed.relayed).toEqual([]);
+    expect(await placeWaveCruxLink({ time: '5ns' }, undefined)).toEqual({ kind: 'not-answered' });
+  });
+
+  it.each([
+    [{ outcome: 'ok', result: {}, timeReason: 'clamped' } as const, { kind: 'time-not-exact', detail: 'clamped' }],
+    [{ outcome: 'refused', code: 3, detail: 'no timescale' } as const, { kind: 'time-not-exact', detail: 'no timescale' }],
+    [{ outcome: 'unsupported', detail: 'older viewer' } as const, { kind: 'not-answered', detail: 'older viewer' }],
+    [{ outcome: 'timeout' } as const, { kind: 'not-answered' }],
+  ])('maps a relayed set_cursor answer %j to %j', async (wcpAnswer, placement) => {
+    const { panel } = panelAnswering({ outcome: 'honored' }, 'loaded', wcpAnswer);
+    expect(await placeWaveCruxLink({ time: '5ns' }, panel)).toEqual(placement);
+  });
+
+  it('crosses the bridge as a crux.wcp_command carrying the time, answered by crux.wcp_result', async () => {
+    const posted: HostBridgeFrame[] = [];
+    const relay = new WebviewWcpRelay({
+      post: (frame) => {
+        posted.push(frame);
+        return true;
+      },
+    });
+    relay.open();
+    const answer = relay.request({ command: 'set_cursor', time: '5ns' });
+    await Promise.resolve();
+    const frame = posted[0];
+    expect(frame?.envelope.kind).toBe('crux.wcp_command');
+    expect(frame?.envelope.payload).toEqual({ command: 'set_cursor', time: '5ns' });
+    relay.accept({
+      kind: 'crux.wcp_result',
+      payload: { in_reply_to: frame?.envelope.message_id, command: 'set_cursor', ok: true, result: {}, tick: 5 },
+    });
+    expect(cursorPlacementOf(await answer)).toEqual({ kind: 'cursor-placed' });
   });
 
   it('crosses the bridge as a request_highlight carrying time', async () => {

@@ -22,6 +22,12 @@ export const WAVECRUX_VIEWER_API_VERSION = 1;
 /** The most paths one call takes: the value query's own bound. */
 export const WAVECRUX_API_MAX_PATHS = 256;
 
+/**
+ * The most displayed signals one `loadViewerState` puts back: the bound past
+ * which the viewer stops reporting its displayed list.
+ */
+export const WAVECRUX_API_MAX_STATE_SIGNALS = 4096;
+
 /** The `wavecrux.*` command for each API call that takes or returns data. */
 export const WAVECRUX_API_COMMANDS = {
   openDocument: 'wavecrux.openDocument',
@@ -30,6 +36,9 @@ export const WAVECRUX_API_COMMANDS = {
   setCursor: 'wavecrux.setCursor',
   getValuesAtCursor: 'wavecrux.getValuesAtCursor',
   getViewerState: 'wavecrux.getViewerState',
+  removeSignals: 'wavecrux.removeSignals',
+  getValuesAtTime: 'wavecrux.getValuesAtTime',
+  loadViewerState: 'wavecrux.loadViewerState',
 } as const;
 
 /** A registration that can be undone. Shaped like `vscode.Disposable`. */
@@ -116,6 +125,21 @@ export type AddSignalsResult<U> =
   | NoDocument
   | InvalidArgument;
 
+/**
+ * Not answered: the waveform did not finish opening in time, the app did not
+ * answer in time, or (with [detail]) the viewer in the panel could not take
+ * the request, such as one from before the operation existed.
+ */
+export interface NotAnswered<U> {
+  readonly outcome: 'not-answered';
+  readonly uri: U;
+  /** Why, when the viewer said. */
+  readonly detail?: string;
+}
+
+/** The primary cursor (the default) or the secondary, measurement cursor. */
+export type CursorWhich = 'primary' | 'secondary';
+
 export interface SetCursorArgs<U> {
   readonly uri?: WaveformReference<U>;
   /**
@@ -124,24 +148,126 @@ export interface SetCursorArgs<U> {
    */
   readonly time: string;
   /**
-   * The signal to place the cursor through, which is also added and
-   * selected. Default: the signal the user last selected in that tab.
+   * A signal to place the primary cursor through, which is also added,
+   * selected and brought into view. Without one the cursor is placed on its
+   * own and nothing is selected.
    */
   readonly signal?: string;
+  /** Which cursor. Default `primary`. The secondary cursor takes no `signal`. */
+  readonly which?: CursorWhich;
 }
 
 export type SetCursorResult<U> =
-  /** The primary cursor is at [SetCursorArgs.time], through [signal]. */
-  | { readonly outcome: 'placed'; readonly uri: U; readonly signal: string }
-  /** The app placed the cursor elsewhere or not at all; [detail] is its reason. */
-  | { readonly outcome: 'placed-elsewhere'; readonly uri: U; readonly signal: string; readonly detail: string }
-  /** No `signal` given and none selected in the tab: the app moves a cursor only through a signal. */
+  /**
+   * The cursor is at [SetCursorArgs.time]. [signal] is the signal it was
+   * placed through, absent when none was named.
+   */
+  | { readonly outcome: 'placed'; readonly uri: U; readonly which: CursorWhich; readonly signal?: string }
+  /** The app placed the cursor elsewhere (clamped to the waveform) or not at all; [detail] is its reason. */
+  | {
+      readonly outcome: 'placed-elsewhere';
+      readonly uri: U;
+      readonly which: CursorWhich;
+      readonly signal?: string;
+      readonly detail: string;
+    }
+  /** Not answered by this version: a cursor with no signal is placed on its own. Kept for callers that handle it. */
   | { readonly outcome: 'needs-signal'; readonly uri: U }
   | { readonly outcome: 'signal-not-found'; readonly uri: U; readonly signal: string }
   | { readonly outcome: 'load-failed'; readonly uri: U }
-  | { readonly outcome: 'not-answered'; readonly uri: U }
+  | NotAnswered<U>
   | NoDocument
   | InvalidArgument;
+
+export interface RemoveSignalsArgs<U> {
+  readonly uri?: WaveformReference<U>;
+  /** Full hierarchical names of displayed signals. Every row showing one is removed. */
+  readonly paths: readonly string[];
+}
+
+/** What happened to one path of [RemoveSignalsArgs]. */
+export interface RemoveSignalOutcome {
+  readonly path: string;
+  /** `removed`: [rows] rows showing it are gone. `not-shown`: no row showed it. */
+  readonly outcome: 'removed' | 'not-shown';
+  readonly rows: number;
+}
+
+export type RemoveSignalsResult<U> =
+  | { readonly outcome: 'done'; readonly uri: U; readonly results: readonly RemoveSignalOutcome[] }
+  | { readonly outcome: 'load-failed'; readonly uri: U }
+  | NotAnswered<U>
+  | NoDocument
+  | InvalidArgument;
+
+export interface GetValuesAtTimeArgs<U> {
+  readonly uri?: WaveformReference<U>;
+  /** In the link `t` grammar, as [SetCursorArgs.time]. */
+  readonly time: string;
+  /** Exact full names as the dump spells them. */
+  readonly paths: readonly string[];
+}
+
+export type GetValuesAtTimeResult<U> =
+  | {
+      readonly outcome: 'answered';
+      readonly uri: U;
+      /**
+       * [GetValuesAtTimeArgs.time] in whole ticks of the dump's timescale
+       * (link `t` grammar); as given when no path was found.
+       */
+      readonly time: string;
+      /**
+       * The value of each path that has one at that time, as the dump stores
+       * it (the bits, most significant first, with `x` and `z`; not formatted
+       * as the viewer shows it). A path is absent when it has no value there.
+       */
+      readonly values: Readonly<Record<string, string>>;
+      /** The paths the dump does not hold (exact names; no last-segment match). */
+      readonly notFound: readonly string[];
+    }
+  | { readonly outcome: 'load-failed'; readonly uri: U }
+  | NotAnswered<U>
+  | NoDocument
+  | InvalidArgument;
+
+/** A displayed list to put back: [ViewerState] as [WaveCruxViewerApi.getViewerState] returns it will do. */
+export interface SavedViewerState {
+  /** Full names, in display order. */
+  readonly displayedSignals: readonly string[];
+  /** Where the primary cursor goes, in the link `t` grammar. */
+  readonly cursor?: { readonly time: string };
+}
+
+export interface LoadViewerStateArgs<U> {
+  readonly uri?: WaveformReference<U>;
+  readonly state: SavedViewerState;
+}
+
+export type LoadViewerStateResult<U> =
+  | {
+      readonly outcome: 'done';
+      readonly uri: U;
+      /** What happened to each displayed signal, in order: `shown`, or `not-found` when the dump has no such name. */
+      readonly results: readonly AddSignalOutcome[];
+      /** The cursor's outcome, when the state gave one. */
+      readonly cursor?: 'placed' | 'placed-elsewhere' | 'not-answered';
+      /** The app's reason, when the cursor is not exactly where the state put it. */
+      readonly cursorDetail?: string;
+    }
+  | { readonly outcome: 'load-failed'; readonly uri: U }
+  | NotAnswered<U>
+  | NoDocument
+  | InvalidArgument;
+
+/** Signals added to or removed from the viewer: by the user, a link, this API or a template. */
+export interface SignalListEvent<U> {
+  readonly uri: U;
+  /** The paths of the rows added or removed, in display order (at most 4096). */
+  readonly paths: readonly string[];
+  /** How many rows; more than `paths` holds only past that bound. */
+  readonly count: number;
+}
 
 export interface GetValuesArgs<U> {
   readonly uri?: WaveformReference<U>;
@@ -196,6 +322,13 @@ export interface ViewerState<U> {
   readonly selectedSignal?: ViewerElement;
   /** The primary cursor as last announced, in the link `t` grammar; absent when unknown. */
   readonly cursor?: { readonly time: string };
+  /**
+   * Every displayed signal's full name, one per row, in display order, as of
+   * the last signal the viewer added or removed (a reorder alone is not
+   * reported). Absent before the viewer first reports its list, and while it
+   * shows more than 4096 rows.
+   */
+  readonly displayedSignals?: readonly string[];
 }
 
 export interface SelectionEvent<U> {
@@ -238,13 +371,21 @@ export interface WaveCruxViewerApi<U> {
   getOpenDocuments(): OpenDocuments<U>;
   /** Add signals (or scopes) to the viewer; each is also selected and brought into view. */
   addSignals(args: AddSignalsArgs<U>): Promise<AddSignalsResult<U>>;
-  /** Move the primary cursor, through a signal. */
+  /** Move the primary cursor (through a signal, or on its own) or the secondary cursor. */
   setCursor(args: SetCursorArgs<U>): Promise<SetCursorResult<U>>;
   /** Read values at the primary cursor; each call asks the app afresh, and calls on one tab run in turn. */
   getValuesAtCursor(args: GetValuesArgs<U>): Promise<GetValuesResult<U>>;
   getViewerState(args?: ViewerStateArgs<U>): ViewerState<U> | undefined;
+  /** Remove every row showing each path. */
+  removeSignals(args: RemoveSignalsArgs<U>): Promise<RemoveSignalsResult<U>>;
+  /** Read values at any time, as the dump stores them. */
+  getValuesAtTime(args: GetValuesAtTimeArgs<U>): Promise<GetValuesAtTimeResult<U>>;
+  /** Replace the displayed signals with a saved list, and place the cursor where it says. */
+  loadViewerState(args: LoadViewerStateArgs<U>): Promise<LoadViewerStateResult<U>>;
   onDidChangeSelection(listener: (event: SelectionEvent<U>) => void): ApiDisposable;
   onDidMoveCursor(listener: (event: CursorEvent<U>) => void): ApiDisposable;
   onDidOpenDocument(listener: (event: DocumentEvent<U>) => void): ApiDisposable;
   onDidCloseDocument(listener: (event: DocumentEvent<U>) => void): ApiDisposable;
+  onDidAddSignal(listener: (event: SignalListEvent<U>) => void): ApiDisposable;
+  onDidRemoveSignal(listener: (event: SignalListEvent<U>) => void): ApiDisposable;
 }

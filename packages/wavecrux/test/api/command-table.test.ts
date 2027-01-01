@@ -70,9 +70,14 @@ describe('the VaporView mapping table', () => {
     for (const row of rows) {
       for (const id of commandIdsIn(row[1] ?? '')) expect(apiIds, row.join(' | ')).toContain(id);
       for (const match of (row[1] ?? '').matchAll(/`viewer\.([A-Za-z]+)`/g)) {
-        expect(['onDidChangeSelection', 'onDidMoveCursor', 'onDidOpenDocument', 'onDidCloseDocument']).toContain(
-          match[1],
-        );
+        expect([
+          'onDidChangeSelection',
+          'onDidMoveCursor',
+          'onDidOpenDocument',
+          'onDidCloseDocument',
+          'onDidAddSignal',
+          'onDidRemoveSignal',
+        ]).toContain(match[1]);
       }
     }
   });

@@ -9,7 +9,7 @@
  * No `vscode` import: everything here is driven by tests.
  */
 import type { WaveformLinkPanel } from './waveform-panels';
-import { LINK_LOAD_TIMEOUT_MS } from './waveform-panels';
+import { LINK_LOAD_TIMEOUT_MS, cursorPlacementOf } from './waveform-panels';
 import type { HierarchyLookup } from './sim-text';
 import { readVcdHierarchy, type HeaderByteSource } from './vcd-hierarchy';
 
@@ -52,6 +52,7 @@ export class WaveformTerminalTab {
       readonly headerSource: HeaderByteSource | undefined;
       readonly highlights: WaveformLinkPanel['highlights'];
       readonly load: WaveformLinkPanel['load'];
+      readonly wcp: WaveformLinkPanel['wcp'];
       readonly reveal: () => void;
     },
   ) {
@@ -59,6 +60,7 @@ export class WaveformTerminalTab {
       fileName: options.fileName,
       highlights: options.highlights,
       load: options.load,
+      wcp: options.wcp,
       // Only VCD: the other formats keep their hierarchy inside the app, which
       // the bridge cannot be asked, so for them no name is offered.
       hierarchy: () => {
@@ -118,7 +120,7 @@ export class WaveformTerminalTargets {
 
 /** What a click asks for. */
 export type TerminalAction =
-  | { readonly kind: 'time'; readonly time: string; readonly timePs?: number }
+  | { readonly kind: 'time'; readonly time: string }
   | { readonly kind: 'name'; readonly path: string };
 
 /** What a click did. */
@@ -127,53 +129,52 @@ export type TerminalOutcome =
   | { readonly kind: 'placed' }
   /** The app placed the cursor somewhere else; [detail] is its reason. */
   | { readonly kind: 'time-not-exact'; readonly detail: string }
-  /** A time, with no signal selected to place it through. */
-  | { readonly kind: 'needs-selection' }
   /** The variable is added and selected. */
   | { readonly kind: 'selected' }
   /** The app did not find the name. */
   | { readonly kind: 'not-found' }
   | { readonly kind: 'load-failed' }
-  | { readonly kind: 'not-answered' };
+  /** No answer in time, or ([detail]) a viewer that could not take the request. */
+  | { readonly kind: 'not-answered'; readonly detail?: string };
 
 /**
  * Do [action] in [target].
  *
- * A time moves the cursor the only way the app offers, through a signal: the
- * signal the user has selected there. A variable is added and selected (a
- * scope is not offered: see NEXT-crux-vscode-21-5). Both are the same
- * `request_highlight` a peer sends, so the app resolves and places exactly as
- * it does for one.
+ * A time moves the primary cursor on its own, with the app's WCP
+ * `set_cursor` (relayed, `crux.wcp_command`): nothing needs to be selected
+ * first and the selection is left as it is. A variable is added and selected
+ * (a scope is not offered: see NEXT-crux-vscode-21-5) with the same
+ * `request_highlight` a peer sends, so the app resolves it exactly as it does
+ * for one.
  */
 export async function runTerminalAction(
   action: TerminalAction,
   target: WaveformTerminalTarget,
   timeoutMs: number = LINK_LOAD_TIMEOUT_MS,
 ): Promise<TerminalOutcome> {
-  let element: { readonly kind: string; readonly path: string };
-  if (action.kind === 'time') {
-    const selected = target.selectedSignal();
-    if (selected === undefined) return { kind: 'needs-selection' };
-    element = selected;
-  } else {
-    element = { kind: 'signal', path: action.path };
-  }
   const load = await target.load.wait(timeoutMs);
   if (load === 'failed') return { kind: 'load-failed' };
   if (load !== 'loaded') return { kind: 'not-answered' };
-  const answer = await target.highlights.request({
-    element,
-    metadata: action.kind === 'time' && action.timePs !== undefined ? { 'crux.time_ps': action.timePs } : {},
-    ...(action.kind === 'time' ? { time: action.time } : {}),
-  });
+  if (action.kind === 'time') {
+    const placement = cursorPlacementOf(await target.wcp.request({ command: 'set_cursor', time: action.time }));
+    switch (placement.kind) {
+      case 'cursor-placed':
+        return { kind: 'placed' };
+      case 'time-not-exact':
+        return placement;
+      default:
+        return 'detail' in placement && placement.detail !== undefined
+          ? { kind: 'not-answered', detail: placement.detail }
+          : { kind: 'not-answered' };
+    }
+  }
+  const element = { kind: 'signal', path: action.path };
+  const answer = await target.highlights.request({ element, metadata: {} });
   switch (answer.outcome) {
     case 'honored':
-      if (action.kind === 'name') {
-        // The viewer now has this signal selected without having said so.
-        target.noteSelected(element);
-        return { kind: 'selected' };
-      }
-      return answer.detail !== undefined ? { kind: 'time-not-exact', detail: answer.detail } : { kind: 'placed' };
+      // The viewer now has this signal selected without having said so.
+      target.noteSelected(element);
+      return { kind: 'selected' };
     case 'refused':
       return { kind: 'not-found' };
     default:

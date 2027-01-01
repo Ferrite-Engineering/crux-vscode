@@ -17,6 +17,7 @@
  * No `vscode` import: everything here is driven by tests.
  */
 import type { WebviewHighlightAnswer, WebviewHighlightRequest } from '../webview/highlight-bridge';
+import type { WcpRelayAnswer, WcpRelayRequest } from '../webview/wcp-relay';
 
 /** The kind the app acknowledges a delivered waveform with. */
 export const OPEN_ARTIFACT_ACK_KIND = 'request_open_artifact_ack';
@@ -103,6 +104,8 @@ export class WaveformLoadWatch {
 export interface WaveformLinkPanel {
   readonly highlights: { request(request: WebviewHighlightRequest): Promise<WebviewHighlightAnswer> };
   readonly load: Pick<WaveformLoadWatch, 'wait'>;
+  /** The app's WCP handlers: `set_cursor` for a time with no signal. */
+  readonly wcp: { request(request: WcpRelayRequest): Promise<WcpRelayAnswer> };
 }
 
 /**
@@ -156,16 +159,19 @@ export type WaveformPlacement =
   | { readonly kind: 'opened' }
   /** The signal is added and selected, and the cursor is at the link's time when it gave one. */
   | { readonly kind: 'selected' }
-  /** The signal is selected, but the app moved or did not place the cursor; [detail] is its reason. */
+  /** A time with no signal: the cursor is at it, and nothing is selected. */
+  | { readonly kind: 'cursor-placed' }
+  /** The app moved the cursor or did not place it; [detail] is its reason. */
   | { readonly kind: 'time-not-exact'; readonly detail: string }
   /** The waveform has no such signal. */
   | { readonly kind: 'signal-not-found' }
-  /** A time with no signal: the editor panel places the cursor only through a signal. */
-  | { readonly kind: 'time-needs-signal' }
   /** The app could not read the file; its tab says why. */
   | { readonly kind: 'load-failed' }
-  /** No panel, no load, or no answer in time. */
-  | { readonly kind: 'not-answered' };
+  /**
+   * No panel, no load, or no answer in time; [detail] is the viewer's reason
+   * when it gave one (a payload from before it took WCP commands).
+   */
+  | { readonly kind: 'not-answered'; readonly detail?: string };
 
 /**
  * Select the link's signal and place the cursor, in [panel] (`undefined` when
@@ -175,21 +181,26 @@ export type WaveformPlacement =
  * the app resolves the signal and places the cursor exactly as it does for a
  * peer: the signal is added if it is not shown, selected, and the cursor goes
  * to `time` (or, in an app that reads only the older key, `crux.time_ps`).
+ * A time with no signal is the app's own WCP `set_cursor`, relayed.
  */
 export async function placeWaveCruxLink(
   link: { readonly signal?: string; readonly time?: string; readonly timePs?: number },
   panel: WaveformLinkPanel | undefined,
   timeoutMs: number = LINK_LOAD_TIMEOUT_MS,
 ): Promise<WaveformPlacement> {
-  if (link.signal === undefined) {
-    return link.time === undefined ? { kind: 'opened' } : { kind: 'time-needs-signal' };
-  }
+  const { signal, time } = link;
+  if (signal === undefined && time === undefined) return { kind: 'opened' };
   if (panel === undefined) return { kind: 'not-answered' };
   const load = await panel.load.wait(timeoutMs);
   if (load === 'failed') return { kind: 'load-failed' };
   if (load !== 'loaded') return { kind: 'not-answered' };
+  if (signal === undefined) {
+    return time === undefined
+      ? { kind: 'opened' }
+      : cursorPlacementOf(await panel.wcp.request({ command: 'set_cursor', time }));
+  }
   const answer = await panel.highlights.request({
-    element: { kind: 'signal', path: link.signal },
+    element: { kind: 'signal', path: signal },
     metadata: link.timePs !== undefined ? { 'crux.time_ps': link.timePs } : {},
     ...(link.time !== undefined ? { time: link.time } : {}),
   });
@@ -200,6 +211,27 @@ export async function placeWaveCruxLink(
         : { kind: 'selected' };
     case 'refused':
       return { kind: 'signal-not-found' };
+    default:
+      return { kind: 'not-answered' };
+  }
+}
+
+/**
+ * A relayed `set_cursor`'s answer, as a placement. Decision code: see the
+ * mutation tests. A time the app clamped (its `time_reason`) or refused is a
+ * cursor not at the link's time; a viewer that does not take the frame is
+ * not answered, with its reason.
+ */
+export function cursorPlacementOf(answer: WcpRelayAnswer): WaveformPlacement {
+  switch (answer.outcome) {
+    case 'ok':
+      return answer.timeReason === undefined ? { kind: 'cursor-placed' } : { kind: 'time-not-exact', detail: answer.timeReason };
+    case 'refused':
+      return { kind: 'time-not-exact', detail: answer.detail };
+    case 'unsupported':
+      return { kind: 'not-answered', detail: answer.detail };
+    case 'error':
+      return answer.detail !== undefined ? { kind: 'not-answered', detail: answer.detail } : { kind: 'not-answered' };
     default:
       return { kind: 'not-answered' };
   }

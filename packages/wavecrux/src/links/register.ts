@@ -54,6 +54,7 @@ export function placementMessage(
   switch (placement.kind) {
     case 'opened':
     case 'selected':
+    case 'cursor-placed':
       return undefined;
     case 'time-not-exact':
       return vscode.l10n.t(
@@ -62,15 +63,12 @@ export function placementMessage(
       );
     case 'signal-not-found':
       return vscode.l10n.t('Opened {0}, but it has no signal named {1}.', fileName, signal ?? '');
-    case 'time-needs-signal':
-      return vscode.l10n.t(
-        'Opened {0}. In the editor panel a link places the cursor only when it also names a signal.',
-        fileName,
-      );
     case 'load-failed':
       return vscode.l10n.t('WaveCrux could not read {0}. The tab shows why.', fileName);
     case 'not-answered':
-      return vscode.l10n.t('Opened {0}, but the waveform panel did not select {1}.', fileName, signal ?? '');
+      return signal === undefined
+        ? vscode.l10n.t('Opened {0}, but the waveform panel did not move the cursor.', fileName)
+        : vscode.l10n.t('Opened {0}, but the waveform panel did not select {1}.', fileName, signal);
   }
 }
 
@@ -94,9 +92,11 @@ export function registerWaveCruxLinks(options: {
       const uri = vscode.Uri.file(path);
       // Focuses the tab when the file is open already; never a second one.
       await vscode.commands.executeCommand('vscode.openWith', uri, WAVEFORM_VIEW_TYPE, { preview: false });
-      const panel = link.signal === undefined ? undefined : await panels.waitFor(waveformPanelKey(uri.fsPath));
+      const placing = link.signal !== undefined || link.time !== undefined;
+      const panel = placing ? await panels.waitFor(waveformPanelKey(uri.fsPath)) : undefined;
       const placement = await placeWaveCruxLink(link, panel);
-      log(`   link: ${placement.kind}${placement.kind === 'time-not-exact' ? ` (${placement.detail})` : ''}`);
+      const detail = 'detail' in placement && placement.detail !== undefined ? ` (${placement.detail})` : '';
+      log(`   link: ${placement.kind}${detail}`);
       const message = placementMessage(placement, uri.path.split('/').pop() ?? path, link.signal);
       if (message === undefined) return;
       if (placement.kind === 'load-failed') {

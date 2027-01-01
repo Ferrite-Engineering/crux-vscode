@@ -50,6 +50,7 @@ import { handleWebviewMessage, renderWaveCruxWebview, type DiagnosticSink } from
 import { hostSessionFrame } from '../webview/host-session';
 import { WebviewValueSource } from '../webview/value-query';
 import { WebviewHighlightTarget } from '../webview/highlight-bridge';
+import { WebviewWcpRelay, parseItemNotice } from '../webview/wcp-relay';
 import { designPathOf, parseWebviewSelection, selectedSignalOf } from '../webview/selection-navigation';
 import { WebviewCrossProbeBridge } from '../webview/cross-probe';
 import { StemsHostBridge, stemsOpenDialogFrame, type StemsDialogTarget, type StemsHostFs } from '../webview/stems-host';
@@ -324,7 +325,7 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       refused.markFailed();
       const unavailable = { request: () => Promise.resolve({ outcome: 'unavailable' } as const) };
       if (this.deps.adoptLinkPanel !== undefined) {
-        const release = this.deps.adoptLinkPanel(document.uri, { highlights: unavailable, load: refused });
+        const release = this.deps.adoptLinkPanel(document.uri, { highlights: unavailable, load: refused, wcp: unavailable });
         panel.onDidDispose(() => release());
       }
       // The API lists this tab too, and answers a call on it `load-failed`.
@@ -338,6 +339,7 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
         hierarchy: () => Promise.resolve(undefined),
         selectedSignal: () => undefined,
         noteSelected: () => undefined,
+        wcp: unavailable,
       });
       if (viewerTab !== undefined) {
         viewerTab.loaded(false);
@@ -372,7 +374,14 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
     // The app's "this waveform is open" answer, which a link waits for before
     // it asks this tab to select anything. Same lifetime as the two above.
     const load = new WaveformLoadWatch();
-    const releaseLinkPanel = this.deps.adoptLinkPanel?.(document.uri, { highlights, load });
+
+    // The app's own WCP handlers, reached over the bridge: a cursor with no
+    // signal (links, terminal times, the API), removing a signal, a value at
+    // any time. Same lifetime as the highlight target.
+    const wcp = new WebviewWcpRelay({
+      post: (frame) => panel.webview.postMessage(frame),
+    });
+    const releaseLinkPanel = this.deps.adoptLinkPanel?.(document.uri, { highlights, load, wcp });
 
     // The terminal's times and names act on this tab. Its names come from the
     // VCD header, read once and only when a line first asks; the other
@@ -384,12 +393,13 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       headerSource: document.byteSource,
       highlights,
       load,
+      wcp,
       reveal: () => panel.reveal(undefined, false),
     });
     const terminal = this.deps.adoptTerminalTarget?.(terminalTab.target);
 
-    // The public viewer API acts on this tab through the same three objects
-    // (highlights, values, load) and shares the terminal tab's names and
+    // The public viewer API acts on this tab through the same objects
+    // (highlights, values, load, wcp) and shares the terminal tab's names and
     // selected signal, so the two never disagree about either.
     const viewerTab = this.deps.adoptViewerTab?.({
       uri: document.uri,
@@ -401,6 +411,7 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       hierarchy: terminalTab.target.hierarchy,
       selectedSignal: terminalTab.target.selectedSignal,
       noteSelected: terminalTab.target.noteSelected,
+      wcp,
     });
     if (panel.active) {
       terminal?.activate();
@@ -473,6 +484,8 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
           acceptOpenAck(envelope, load, viewerTab) ||
           values.accept(envelope) ||
           highlights.accept(envelope) ||
+          wcp.accept(envelope) ||
+          acceptItemNotice(envelope, viewerTab) ||
           crossProbeBridge.accept(envelope) ||
           stemsHost?.accept(envelope) === true ||
           // Read at message time, not at resolve time: a tab the user drags
@@ -506,6 +519,7 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       // panel that is already gone.
       highlights.close();
       releaseHighlightTarget?.();
+      wcp.close();
       load.close();
       releaseLinkPanel?.();
       terminal?.release();
@@ -644,6 +658,9 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       // `honored: false` for "the bytes have not landed yet" is a worse
       // answer to a peer than "no waveform is open".
       highlights.open();
+      // …and asked to run WCP commands, from the same moment for the same
+      // reason.
+      wcp.open();
       // …and told who this window can cross-probe with. Posted after the
       // first frame like everything else here, and again on every change:
       // the panel is a dock tab the user may open at any point, so the state
@@ -693,6 +710,9 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
           // waveform is open" instead of a five-second wait on a document
           // that no longer has a message listener.
           highlights.close();
+          wcp.close();
+          // The rebuilt viewer reports its own list; until then there is none.
+          viewerTab?.itemsChanged({ added: false, paths: [], count: 0 });
           // Nothing is listening for a dialog request until the rebuild.
           releaseStems();
           // The rebuilt app opens the file again, through a new process.
@@ -852,6 +872,20 @@ export function acceptOpenAck(
   if (honored === undefined) return false;
   load.accept(envelope);
   viewerTab?.loaded(honored);
+  return true;
+}
+
+/**
+ * Claim the app's `crux.item_added` / `crux.item_removed` notice for the
+ * viewer API. Returns whether it was one.
+ */
+export function acceptItemNotice(
+  envelope: unknown,
+  viewerTab: Pick<ViewerTabHandle, 'itemsChanged'> | undefined,
+): boolean {
+  const notice = parseItemNotice(envelope);
+  if (notice === undefined) return false;
+  viewerTab?.itemsChanged(notice);
   return true;
 }
 

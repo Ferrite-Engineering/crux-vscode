@@ -51,8 +51,10 @@ function adoptTab(targets: WaveformTerminalTargets, formatToken = 'vcd'): void {
     fileName: 'a.vcd',
     formatToken,
     headerSource: { totalBytes: bytes.byteLength, read: (o, l) => Promise.resolve(bytes.subarray(o, o + l)) },
-    highlights: { request: () => Promise.resolve({ outcome: 'honored', detail: 'clamped' }) },
+    highlights: { request: () => Promise.resolve({ outcome: 'honored' }) },
     load: { wait: () => Promise.resolve('loaded') },
+    // A time click is the app's set_cursor; this app clamps it.
+    wcp: { request: () => Promise.resolve({ outcome: 'ok', result: {}, tick: 0, timeReason: 'clamped' }) },
     reveal: () => {},
   });
   targets.adopt(tab.target);
@@ -102,5 +104,11 @@ describe('terminalOutcomeMessage', () => {
   it('is silent for a click that worked', () => {
     expect(terminalOutcomeMessage({ kind: 'placed' }, 'a.vcd', '5')).toBeUndefined();
     expect(terminalOutcomeMessage({ kind: 'selected' }, 'a.vcd', 'x')).toBeUndefined();
+  });
+
+  it('says a panel did not answer, whatever the reason the log carries', () => {
+    expect(terminalOutcomeMessage({ kind: 'not-answered', detail: 'older viewer' }, 'a.vcd', '5')).toBe(
+      'The waveform panel for a.vcd did not answer.',
+    );
   });
 });

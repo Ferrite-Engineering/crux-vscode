@@ -213,6 +213,9 @@ describe('the exports other extensions read', () => {
       WAVECRUX_API_COMMANDS.addSignals,
       WAVECRUX_API_COMMANDS.setCursor,
       WAVECRUX_API_COMMANDS.getValuesAtCursor,
+      WAVECRUX_API_COMMANDS.removeSignals,
+      WAVECRUX_API_COMMANDS.getValuesAtTime,
+      WAVECRUX_API_COMMANDS.loadViewerState,
     ]) {
       const result = await captured.commands.get(id)?.('not an object');
       expect(result, id).toMatchObject({ outcome: 'invalid-argument' });
@@ -283,24 +286,48 @@ describe('a waveform tab, driven through the exports', () => {
     expect(exports.viewer.getOpenDocuments().documents).toEqual([]);
   });
 
-  it('adds a signal, moves the cursor and reads values through the real highlight and value bridges', async () => {
+  it('adds a signal, moves the cursor and reads values through the real highlight, WCP and value bridges', async () => {
     // The app's side, scripted from the bridge contract: a request_highlight
     // is acknowledged with its message_id and a time moves the cursor
-    // (`_applyTimeMetadata`); a value query is answered at once with the
-    // values at the cursor as it is then (`HostAnnotationValueService.accept`).
-    // Like the app, it re-answers a standing query only after its cursor
-    // debounce, which never comes here.
+    // (`_applyTimeMetadata`); a relayed WCP command is answered with
+    // `crux.wcp_result` (`EditorHostBridge._relayWcp`), `set_cursor` moving
+    // the cursor; a value query is answered at once with the values at the
+    // cursor as it is then (`HostAnnotationValueService.accept`). Like the
+    // app, it re-answers a standing query only after its cursor debounce,
+    // which never comes here.
     const valuesAtCursor: Record<string, Record<string, string>> = {
       '10ns': { 'top.cpu.pc': "8'h10" },
       '20ns': { 'top.cpu.pc': "8'h20" },
     };
     let cursor = '0';
+    const rows = [
+      { id: 1, name: 'pc', path: 'top.cpu.pc', type: 'Variable' },
+      { id: 2, name: 'clk', path: 'top.clk', type: 'Variable' },
+    ];
     const app = (frame: PostedFrame, reply: (message: unknown) => void): void => {
       const envelope = frame.envelope;
       if (envelope === undefined) return;
       if (envelope.kind === 'request_highlight') {
         if (typeof envelope.payload['time'] === 'string') cursor = envelope.payload['time'];
         reply(cxpFrame('request_highlight_ack', { in_reply_to: envelope.message_id, honored: true }));
+      } else if (envelope.kind === 'crux.wcp_command') {
+        const command = envelope.payload['command'];
+        const data = (envelope.payload['data'] ?? {}) as Record<string, unknown>;
+        const ok = (result: Record<string, unknown>, extra: Record<string, unknown> = {}): void => {
+          reply(cxpFrame('crux.wcp_result', { in_reply_to: envelope.message_id, command, ok: true, result, ...extra }));
+        };
+        if (command === 'set_cursor') {
+          cursor = envelope.payload['time'] as string;
+          ok({}, { tick: Number.parseInt(cursor, 10) });
+        } else if (command === 'get_item_list') {
+          ok({ items: rows });
+        } else if (command === 'remove_items') {
+          const ids = data['ids'] as number[];
+          rows.splice(0, rows.length, ...rows.filter((row) => !ids.includes(row.id)));
+          ok({});
+        } else if (command === 'wavecrux.getValueAt') {
+          ok({ signal_path: data['signal_path'], time: 15, value: '00010000' }, { tick: 15 });
+        }
       } else if (envelope.kind === 'crux.value_query') {
         const at = valuesAtCursor[cursor] ?? {};
         const paths = envelope.payload['paths'] as string[];
@@ -349,12 +376,13 @@ describe('a waveform tab, driven through the exports', () => {
     });
     expect(kinds('request_highlight')).toBe(1);
 
-    // Through the signal just added, which the app selected.
+    // On its own: the app's set_cursor, relayed; the selection stays.
     expect(await viewer.setCursor({ uri: '/w/sim.vcd', time: '10ns' })).toEqual({
       outcome: 'placed',
       uri,
-      signal: 'top.cpu.pc',
+      which: 'primary',
     });
+    expect(kinds('crux.wcp_command')).toBe(1);
     expect(await viewer.getValuesAtCursor({ uri: '/w/sim.vcd', paths: ['top.cpu.pc'] })).toEqual({
       outcome: 'answered',
       uri,
@@ -374,8 +402,81 @@ describe('a waveform tab, driven through the exports', () => {
       cursor: { time: '20ns' },
     });
 
+    expect(await viewer.getValuesAtTime({ uri: '/w/sim.vcd', time: '15ns', paths: ['top.cpu.pc'] })).toEqual({
+      outcome: 'answered',
+      uri,
+      time: '15',
+      values: { 'top.cpu.pc': '00010000' },
+      notFound: [],
+    });
+
+    // The app announces its displayed list as it changes.
+    const added: unknown[] = [];
+    const removed: unknown[] = [];
+    viewer.onDidAddSignal((event) => added.push(event.paths));
+    viewer.onDidRemoveSignal((event) => removed.push(event.paths));
+    receive(cxpFrame('crux.item_added', { paths: ['top.cpu.pc', 'top.clk'], count: 2, displayed: ['top.cpu.pc', 'top.clk'] }));
+    expect(added).toEqual([['top.cpu.pc', 'top.clk']]);
+    expect(viewer.getViewerState({ uri: '/w/sim.vcd' })?.displayedSignals).toEqual(['top.cpu.pc', 'top.clk']);
+
+    expect(await viewer.removeSignals({ uri: '/w/sim.vcd', paths: ['top.clk'] })).toEqual({
+      outcome: 'done',
+      uri,
+      results: [{ path: 'top.clk', outcome: 'removed', rows: 1 }],
+    });
+    expect(rows.map((row) => row.path)).toEqual(['top.cpu.pc']);
+    receive(cxpFrame('crux.item_removed', { paths: ['top.clk'], count: 1, displayed: ['top.cpu.pc'] }));
+    expect(removed).toEqual([['top.clk']]);
+    expect(viewer.getViewerState({ uri: '/w/sim.vcd' })?.displayedSignals).toEqual(['top.cpu.pc']);
+
     dispose();
     expect(viewer.getOpenDocuments().documents).toEqual([]);
+    // A relayed command on a closed tab is not answered, and never waits.
+    expect(await viewer.setCursor({ time: '5' })).toEqual({ outcome: 'no-document' });
+  });
+
+  it('reports an older viewer that does not take WCP commands as not-answered, with its reason', async () => {
+    // The `error_response` `EditorHostBridge._dispatch` posts for a kind it does not act on.
+    const app = (frame: PostedFrame, reply: (message: unknown) => void): void => {
+      const envelope = frame.envelope;
+      if (envelope?.kind !== 'crux.wcp_command') return;
+      reply(
+        cxpFrame('error_response', {
+          in_reply_to: envelope.message_id,
+          code: 'unknown_kind',
+          message: 'WaveCrux does not act on "crux.wcp_command" over the editor-host bridge',
+        }),
+      );
+    };
+    const fst = SUPPORTED_WAVEFORM_FORMATS.find((format) => format.token === 'fst');
+    const bytes = new Uint8Array(16);
+    const source = {
+      totalBytes: bytes.byteLength,
+      read: (offset: number, length: number) => Promise.resolve(bytes.subarray(offset, offset + length)),
+      dispose: () => undefined,
+    };
+    const uri = { scheme: 'file', path: '/w/old.fst', fsPath: '/w/old.fst', toString: () => 'file:///w/old.fst' };
+    const document = new WaveformDocument(
+      uri as unknown as vscode.Uri,
+      fst,
+      bytes.byteLength,
+      { mode: 'single', totalBytes: bytes.byteLength },
+      source,
+    );
+    const { panel, receive, posted, dispose } = fakePanel(app);
+    provider.resolveCustomEditor(document, panel);
+    receive({ type: DIAGNOSTIC_MESSAGE_TYPE, kind: 'first-frame', atMs: 5, detail: {} });
+    for (let turn = 0; turn < 50 && !posted.some((frame) => frame.envelope?.kind === OPEN_WAVEFORM_KIND); turn++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
+    receive(cxpFrame('request_open_artifact_ack', { in_reply_to: 'x', honored: true }));
+    expect(await exports.viewer.setCursor({ uri: '/w/old.fst', time: '5', which: 'secondary' })).toEqual({
+      outcome: 'not-answered',
+      uri,
+      detail: 'WaveCrux does not act on "crux.wcp_command" over the editor-host bridge',
+    });
+    dispose();
   });
 
   it('lists a tab that shows a notice, and answers a call on it load-failed', async () => {

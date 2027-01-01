@@ -16,6 +16,8 @@ import {
   addOutcomeOf,
   cursorOutcomeOf,
   cursorTicksOf,
+  relayCursorOutcomeOf,
+  rowIdsShowing,
   valuesOutcomeOf,
   type ViewerTab,
 } from '../../src/api/viewer-service';
@@ -30,6 +32,7 @@ import {
 import type { HierarchyEntry, HierarchyLookup } from '../../src/links/sim-text';
 import type { WaveformLoadState } from '../../src/links/waveform-panels';
 import type { WebviewSelection } from '../../src/webview/selection-navigation';
+import type { WcpRelayAnswer, WcpRelayRequest } from '../../src/webview/wcp-relay';
 
 interface FakeUri {
   readonly scheme: string;
@@ -47,6 +50,10 @@ interface FakeTab {
   readonly requests: WebviewHighlightRequest[];
   readonly valueQueries: (readonly string[])[];
   answers: WebviewHighlightAnswer[];
+  /** The WCP commands relayed, in order. */
+  readonly relayed: WcpRelayRequest[];
+  /** The app's scripted answers to them, in order; `timeout` once they run out. */
+  wcpAnswers: WcpRelayAnswer[];
   loadState: WaveformLoadState;
   snapshot: annotate.SignalValueSnapshot;
   settledBy: ValueQuerySettledBy;
@@ -61,6 +68,8 @@ function fakeTab(
     requests: [],
     valueQueries: [],
     answers: [],
+    relayed: [],
+    wcpAnswers: [],
     loadState: 'loaded',
     snapshot: { values: new Map() },
     settledBy: 'answer',
@@ -88,6 +97,12 @@ function fakeTab(
     selectedSignal: () => state.selected,
     noteSelected: (element) => {
       state.selected = element;
+    },
+    wcp: {
+      request: (request) => {
+        state.relayed.push(request);
+        return Promise.resolve(state.wcpAnswers.shift() ?? { outcome: 'timeout' });
+      },
     },
   };
   return state;
@@ -290,20 +305,22 @@ describe('addSignals', () => {
 });
 
 describe('setCursor', () => {
-  it('moves the cursor through the selected signal, carrying the time and its picoseconds', async () => {
+  it('moves the cursor through a named signal, carrying the time and its picoseconds', async () => {
     const viewer = service();
     const tab = fakeTab('/w/a.fst');
     tab.selected = { kind: 'net', path: 'top.u.q' };
     viewer.adopt(tab.tab);
     tab.answers.push({ outcome: 'honored' });
-    expect(await viewer.api().setCursor({ time: '50ns' })).toEqual({
+    expect(await viewer.api().setCursor({ time: '50ns', signal: 'top.clk' })).toEqual({
       outcome: 'placed',
       uri: uriOf('/w/a.fst'),
-      signal: 'top.u.q',
+      which: 'primary',
+      signal: 'top.clk',
     });
     expect(tab.requests).toEqual([
-      { element: { kind: 'net', path: 'top.u.q' }, metadata: { 'crux.time_ps': 50_000 }, time: '50ns' },
+      { element: { kind: 'signal', path: 'top.clk' }, metadata: { 'crux.time_ps': 50_000 }, time: '50ns' },
     ]);
+    expect(tab.relayed).toHaveLength(0);
     expect(viewer.api().getViewerState()).toMatchObject({ cursor: { time: '50ns' } });
   });
 
@@ -317,17 +334,7 @@ describe('setCursor', () => {
     expect(tab.selected).toEqual({ kind: 'signal', path: 'top.clk' });
   });
 
-  it('says needs-signal with nothing selected and no signal given, and asks nothing', async () => {
-    const viewer = service();
-    const tab = fakeTab('/w/a.fst');
-    viewer.adopt(tab.tab);
-    expect(await viewer.api().setCursor({ time: '10ns' })).toEqual({ outcome: 'needs-signal', uri: uriOf('/w/a.fst') });
-    expect(tab.requests).toHaveLength(0);
-  });
-
-  it('says load-failed before needs-signal on a waveform that did not open', async () => {
-    // Nothing can be selected on such a tab: needs-signal would send the
-    // caller back with a signal, only to hear load-failed then.
+  it('says load-failed on a waveform that did not open, and asks nothing', async () => {
     const viewer = service();
     const tab = fakeTab('/w/a.fsdb');
     tab.loadState = 'failed';
@@ -336,6 +343,7 @@ describe('setCursor', () => {
     tab.loadState = 'timeout';
     expect(await viewer.api().setCursor({ time: '10ns' })).toEqual({ outcome: 'not-answered', uri: uriOf('/w/a.fsdb') });
     expect(tab.requests).toHaveLength(0);
+    expect(tab.relayed).toHaveLength(0);
   });
 
   it('reports a time the app could not place with its reason, and forgets where the cursor is', async () => {
@@ -344,10 +352,11 @@ describe('setCursor', () => {
     tab.selected = { kind: 'signal', path: 'top.clk' };
     viewer.adopt(tab.tab);
     tab.answers.push({ outcome: 'honored' }, { outcome: 'honored', detail: 'time is past the end of the trace' });
-    await viewer.api().setCursor({ time: '10ns' });
-    expect(await viewer.api().setCursor({ time: '99s' })).toEqual({
+    await viewer.api().setCursor({ time: '10ns', signal: 'top.clk' });
+    expect(await viewer.api().setCursor({ time: '99s', signal: 'top.clk' })).toEqual({
       outcome: 'placed-elsewhere',
       uri: uriOf('/w/a.fst'),
+      which: 'primary',
       signal: 'top.clk',
       detail: 'time is past the end of the trace',
     });
@@ -379,7 +388,348 @@ describe('setCursor', () => {
       expect(await viewer.api().setCursor({ time } as never), String(time)).toMatchObject({ outcome: 'invalid-argument' });
     }
     expect(await viewer.api().setCursor({ time: '5ns', signal: '' })).toMatchObject({ outcome: 'invalid-argument' });
+    expect(await viewer.api().setCursor({ time: '5ns', which: 'tertiary' } as never)).toMatchObject({
+      outcome: 'invalid-argument',
+    });
+    expect(await viewer.api().setCursor({ time: '5ns', which: 'secondary', signal: 'top.clk' })).toMatchObject({
+      outcome: 'invalid-argument',
+    });
     expect(tab.requests).toHaveLength(0);
+    expect(tab.relayed).toHaveLength(0);
+  });
+});
+
+/**
+ * A cursor with no signal, and the secondary cursor, are the app's own WCP
+ * `set_cursor`, relayed. The answers are the Dart relay's
+ * (`EditorHostBridge._relayWcp`): `ok` with the converted tick, a
+ * `time_reason` when it clamped the time to the waveform, a WCP refusal
+ * (code 3) when the time cannot be converted, and `unknown_kind` from a
+ * viewer older than the relay.
+ */
+describe('setCursor with no signal', () => {
+  it('places the primary cursor on its own, selecting nothing', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    tab.selected = { kind: 'net', path: 'top.u.q' };
+    viewer.adopt(tab.tab);
+    tab.wcpAnswers.push({ outcome: 'ok', result: {}, tick: 50 });
+    expect(await viewer.api().setCursor({ time: '50ns' })).toEqual({
+      outcome: 'placed',
+      uri: uriOf('/w/a.fst'),
+      which: 'primary',
+    });
+    expect(tab.relayed).toEqual([{ command: 'set_cursor', time: '50ns' }]);
+    expect(tab.requests).toHaveLength(0);
+    expect(tab.selected).toEqual({ kind: 'net', path: 'top.u.q' });
+    expect(viewer.api().getViewerState()).toMatchObject({ cursor: { time: '50ns' } });
+  });
+
+  it('places the secondary cursor with the WaveCrux cursor parameter, leaving the primary in the state', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.wcpAnswers.push({ outcome: 'ok', result: {}, tick: 10 }, { outcome: 'ok', result: {}, tick: 70 });
+    await viewer.api().setCursor({ time: '10' });
+    expect(await viewer.api().setCursor({ time: '70', which: 'secondary' })).toEqual({
+      outcome: 'placed',
+      uri: uriOf('/w/a.fst'),
+      which: 'secondary',
+    });
+    expect(tab.relayed[1]).toEqual({ command: 'set_cursor', data: { cursor: 'secondary' }, time: '70' });
+    expect(viewer.api().getViewerState()).toMatchObject({ cursor: { time: '10' } });
+  });
+
+  it('reports a clamped time with the reason, and keeps the tick the app placed it at', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.wcpAnswers.push({ outcome: 'ok', result: {}, tick: 1000, timeReason: 'clamped to the end of the waveform' });
+    expect(await viewer.api().setCursor({ time: '99s' })).toEqual({
+      outcome: 'placed-elsewhere',
+      uri: uriOf('/w/a.fst'),
+      which: 'primary',
+      detail: 'clamped to the end of the waveform',
+    });
+    expect(viewer.api().getViewerState()).toMatchObject({ cursor: { time: '1000' } });
+  });
+
+  it('reports a refused time as placed elsewhere with the reason, and keeps the cursor it had', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.wcpAnswers.push(
+      { outcome: 'ok', result: {}, tick: 5 },
+      { outcome: 'refused', code: 3, detail: 'the waveform has no timescale' },
+    );
+    await viewer.api().setCursor({ time: '5' });
+    expect(await viewer.api().setCursor({ time: '5ns' })).toEqual({
+      outcome: 'placed-elsewhere',
+      uri: uriOf('/w/a.fst'),
+      which: 'primary',
+      detail: 'the waveform has no timescale',
+    });
+    expect(viewer.api().getViewerState()).toMatchObject({ cursor: { time: '5' } });
+  });
+
+  it('reports a viewer that does not take the frame as not-answered, with its reason', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.wcpAnswers.push({ outcome: 'unsupported', detail: 'WaveCrux does not act on "crux.wcp_command"' });
+    expect(await viewer.api().setCursor({ time: '5' })).toEqual({
+      outcome: 'not-answered',
+      uri: uriOf('/w/a.fst'),
+      detail: 'WaveCrux does not act on "crux.wcp_command"',
+    });
+    expect(await viewer.api().setCursor({ time: '5' })).toEqual({ outcome: 'not-answered', uri: uriOf('/w/a.fst') });
+    expect(viewer.api().getViewerState()?.cursor).toBeUndefined();
+  });
+});
+
+/** `get_item_list` and `remove_items` answers, shaped as the app's WCP handlers shape them. */
+const itemList = (...items: { id: number; path: string; type?: string }[]): WcpRelayAnswer => ({
+  outcome: 'ok',
+  result: {
+    items: items.map((item) => ({ id: item.id, name: item.path.split('.').pop() ?? '', path: item.path, type: item.type ?? 'Variable' })),
+  },
+});
+
+describe('removeSignals', () => {
+  it('removes every row showing each path in one remove_items, and says which were not shown', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.wcpAnswers.push(
+      itemList({ id: 1, path: 'top.a' }, { id: 2, path: 'top.b' }, { id: 3, path: 'top.a' }, { id: 4, path: 'top.a', type: 'Marker' }),
+      { outcome: 'ok', result: {} },
+    );
+    expect(await viewer.api().removeSignals({ paths: ['top.a', 'top.zz', 'top.a'] })).toEqual({
+      outcome: 'done',
+      uri: uriOf('/w/a.fst'),
+      results: [
+        { path: 'top.a', outcome: 'removed', rows: 2 },
+        { path: 'top.zz', outcome: 'not-shown', rows: 0 },
+        { path: 'top.a', outcome: 'not-shown', rows: 0 },
+      ],
+    });
+    expect(tab.relayed).toEqual([{ command: 'get_item_list' }, { command: 'remove_items', data: { ids: [1, 3] } }]);
+  });
+
+  it('asks nothing more when no path is shown', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.wcpAnswers.push(itemList({ id: 1, path: 'top.a' }));
+    expect(await viewer.api().removeSignals({ paths: ['top.b'] })).toMatchObject({
+      outcome: 'done',
+      results: [{ path: 'top.b', outcome: 'not-shown', rows: 0 }],
+    });
+    expect(tab.relayed).toHaveLength(1);
+  });
+
+  it('reports a viewer that does not take the frame, or no answer to the removal, as not-answered', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.wcpAnswers.push({ outcome: 'unsupported', detail: 'older viewer' });
+    expect(await viewer.api().removeSignals({ paths: ['top.a'] })).toEqual({
+      outcome: 'not-answered',
+      uri: uriOf('/w/a.fst'),
+      detail: 'older viewer',
+    });
+    tab.wcpAnswers.push(itemList({ id: 1, path: 'top.a' }), { outcome: 'timeout' });
+    expect(await viewer.api().removeSignals({ paths: ['top.a'] })).toEqual({ outcome: 'not-answered', uri: uriOf('/w/a.fst') });
+  });
+
+  it('refuses bad paths and a tab that did not load before asking anything', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    expect(await viewer.api().removeSignals({ paths: [] })).toMatchObject({ outcome: 'invalid-argument' });
+    expect(await viewer.api().removeSignals(null as never)).toMatchObject({ outcome: 'invalid-argument' });
+    tab.loadState = 'failed';
+    expect(await viewer.api().removeSignals({ paths: ['top.a'] })).toEqual({ outcome: 'load-failed', uri: uriOf('/w/a.fst') });
+    expect(tab.relayed).toHaveLength(0);
+  });
+});
+
+describe('getValuesAtTime', () => {
+  it('reads each path at the time, as the dump stores it, with the time in ticks', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.wcpAnswers.push(
+      { outcome: 'ok', result: { signal_path: 'top.a', time: 20, value: '1010' }, tick: 20 },
+      { outcome: 'refused', code: 6, detail: 'Item not found: top.zz' },
+      { outcome: 'ok', result: { signal_path: 'top.b', time: 20, value: null }, tick: 20 },
+    );
+    expect(await viewer.api().getValuesAtTime({ time: '20ns', paths: ['top.a', 'top.zz', 'top.b'] })).toEqual({
+      outcome: 'answered',
+      uri: uriOf('/w/a.fst'),
+      time: '20',
+      values: { 'top.a': '1010' },
+      notFound: ['top.zz'],
+    });
+    expect(tab.relayed).toEqual([
+      { command: 'wavecrux.getValueAt', data: { signal_path: 'top.a' }, time: '20ns' },
+      { command: 'wavecrux.getValueAt', data: { signal_path: 'top.zz' }, time: '20ns' },
+      { command: 'wavecrux.getValueAt', data: { signal_path: 'top.b' }, time: '20ns' },
+    ]);
+  });
+
+  it('gives the time back as written when no path was found', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.wcpAnswers.push({ outcome: 'refused', code: 6, detail: 'Item not found: top.zz' });
+    expect(await viewer.api().getValuesAtTime({ time: '20ns', paths: ['top.zz'] })).toMatchObject({
+      time: '20ns',
+      values: {},
+      notFound: ['top.zz'],
+    });
+  });
+
+  it('answers a time the dump cannot take invalid-argument, and an older viewer not-answered', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.wcpAnswers.push({ outcome: 'refused', code: 3, detail: 'the waveform has no timescale' });
+    expect(await viewer.api().getValuesAtTime({ time: '20ns', paths: ['top.a', 'top.b'] })).toEqual({
+      outcome: 'invalid-argument',
+      detail: 'the waveform has no timescale',
+    });
+    expect(tab.relayed).toHaveLength(1);
+    tab.wcpAnswers.push({ outcome: 'unsupported', detail: 'older viewer' });
+    expect(await viewer.api().getValuesAtTime({ time: '20', paths: ['top.a'] })).toEqual({
+      outcome: 'not-answered',
+      uri: uriOf('/w/a.fst'),
+      detail: 'older viewer',
+    });
+  });
+
+  it('refuses a bad time or bad paths before asking anything', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    expect(await viewer.api().getValuesAtTime({ time: 'soon', paths: ['top.a'] })).toMatchObject({ outcome: 'invalid-argument' });
+    expect(await viewer.api().getValuesAtTime({ time: '5', paths: [] })).toMatchObject({ outcome: 'invalid-argument' });
+    expect(tab.relayed).toHaveLength(0);
+  });
+});
+
+describe('loadViewerState', () => {
+  it('clears the viewer, adds each signal back in order, and places the cursor', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.wcpAnswers.push(
+      { outcome: 'ok', result: {} },
+      { outcome: 'ok', result: { items: [{ id: 1, name: 'a', path: 'top.a', type: 'Variable' }] } },
+      { outcome: 'refused', code: 6, detail: 'Item not found: top.gone' },
+      { outcome: 'ok', result: { items: [{ id: 2, name: 'a', path: 'top.a', type: 'Variable' }] } },
+      { outcome: 'ok', result: {}, tick: 40 },
+    );
+    const state = { displayedSignals: ['top.a', 'top.gone', 'top.a'], cursor: { time: '40' } };
+    expect(await viewer.api().loadViewerState({ state })).toEqual({
+      outcome: 'done',
+      uri: uriOf('/w/a.fst'),
+      results: [
+        { path: 'top.a', outcome: 'shown', exact: true },
+        { path: 'top.gone', outcome: 'not-found', exact: true },
+        { path: 'top.a', outcome: 'shown', exact: true },
+      ],
+      cursor: 'placed',
+    });
+    expect(tab.relayed).toEqual([
+      { command: 'clear' },
+      { command: 'add_items', data: { items: ['top.a'] } },
+      { command: 'add_items', data: { items: ['top.gone'] } },
+      { command: 'add_items', data: { items: ['top.a'] } },
+      { command: 'set_cursor', time: '40' },
+    ]);
+    expect(viewer.api().getViewerState()).toMatchObject({ cursor: { time: '40' } });
+  });
+
+  it('checks a .vcd name against the dump, and says a scope added its variables', async () => {
+    const viewer = service();
+    const vcd = fakeTab('/w/a.vcd', { format: 'vcd', hierarchy: lookup({ 'top.a': 'variable', top: 'scope' }) });
+    viewer.adopt(vcd.tab);
+    vcd.wcpAnswers.push({ outcome: 'ok', result: {} }, { outcome: 'ok', result: { items: [{ id: 1, path: 'top.a' }] } });
+    expect(await viewer.api().loadViewerState({ state: { displayedSignals: ['top', 'top.a'] } })).toMatchObject({
+      results: [
+        { path: 'top', outcome: 'not-found', exact: true },
+        { path: 'top.a', outcome: 'shown', exact: true },
+      ],
+    });
+    const fst = fakeTab('/w/b.fst');
+    viewer.adopt(fst.tab);
+    fst.wcpAnswers.push(
+      { outcome: 'ok', result: {} },
+      { outcome: 'ok', result: { items: [{ id: 1, path: 'top.a' }, { id: 2, path: 'top.b' }] } },
+    );
+    expect(await viewer.api().loadViewerState({ state: { displayedSignals: ['top'] } })).toMatchObject({
+      results: [{ path: 'top', outcome: 'shown', exact: true, detail: 'a scope: the variables in it were added' }],
+    });
+  });
+
+  it('reports a clamped cursor with the reason, and an older viewer as not-answered before anything changed', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    tab.wcpAnswers.push({ outcome: 'ok', result: {} }, { outcome: 'ok', result: {}, tick: 1000, timeReason: 'clamped' });
+    expect(await viewer.api().loadViewerState({ state: { displayedSignals: [], cursor: { time: '9s' } } })).toEqual({
+      outcome: 'done',
+      uri: uriOf('/w/a.fst'),
+      results: [],
+      cursor: 'placed-elsewhere',
+      cursorDetail: 'clamped',
+    });
+    tab.wcpAnswers.push({ outcome: 'unsupported', detail: 'older viewer' });
+    expect(await viewer.api().loadViewerState({ state: { displayedSignals: ['top.a'] } })).toEqual({
+      outcome: 'not-answered',
+      uri: uriOf('/w/a.fst'),
+      detail: 'older viewer',
+    });
+    expect(tab.relayed.at(-1)).toEqual({ command: 'clear' });
+  });
+
+  it('puts back the state getViewerState reported', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    const handle = viewer.adopt(tab.tab);
+    handle.itemsChanged({ added: true, paths: ['top.a', 'top.b'], count: 2, displayed: ['top.a', 'top.b'] });
+    handle.selectionChanged(selection([{ kind: 'signal', path: 'top.a' }], 30));
+    const saved = viewer.api().getViewerState();
+    tab.wcpAnswers.push(
+      { outcome: 'ok', result: {} },
+      { outcome: 'ok', result: { items: [{ id: 1, path: 'top.a' }] } },
+      { outcome: 'ok', result: { items: [{ id: 2, path: 'top.b' }] } },
+      { outcome: 'ok', result: {}, tick: 30 },
+    );
+    expect(await viewer.api().loadViewerState({ state: saved as never })).toMatchObject({ outcome: 'done', cursor: 'placed' });
+    expect(tab.relayed.map((request) => request.command)).toEqual(['clear', 'add_items', 'add_items', 'set_cursor']);
+  });
+
+  it('refuses a malformed state before asking anything', async () => {
+    const viewer = service();
+    const tab = fakeTab('/w/a.fst');
+    viewer.adopt(tab.tab);
+    const bad: unknown[] = [
+      undefined,
+      [],
+      { displayedSignals: 'top.a' },
+      { displayedSignals: ['top.a', ''] },
+      { displayedSignals: [], cursor: { time: 'soon' } },
+      { displayedSignals: [], cursor: '5' },
+      { displayedSignals: Array.from({ length: 4097 }, (_, index) => `top.s${index}`) },
+    ];
+    for (const state of bad) {
+      expect(await viewer.api().loadViewerState({ state } as never), JSON.stringify(state)?.slice(0, 40)).toMatchObject({
+        outcome: 'invalid-argument',
+      });
+    }
+    expect(tab.relayed).toHaveLength(0);
   });
 });
 
@@ -483,6 +833,13 @@ describe('getValuesAtCursor against the real value source', () => {
       request: (request) => {
         if (request.time !== undefined) state.cursor = request.time;
         return Promise.resolve({ outcome: 'honored' });
+      },
+    };
+    (tab.tab as { wcp: ViewerTab<FakeUri>['wcp'] }).wcp = {
+      // A cursor with no signal: the app's set_cursor, relayed.
+      request: (request) => {
+        if (request.command === 'set_cursor' && request.time !== undefined) state.cursor = request.time;
+        return Promise.resolve({ outcome: 'ok', result: {} });
       },
     };
     viewer.adopt(tab.tab);
@@ -596,6 +953,30 @@ describe('events', () => {
     loaded.release();
     expect(opens).toEqual([{ uri: uriOf('/w/a.fst') }]);
     expect(closes).toEqual([{ uri: uriOf('/w/a.fst') }]);
+  });
+
+  it('reports signals added and removed, and keeps the displayed list for the state', () => {
+    const viewer = service();
+    const handle = viewer.adopt(fakeTab('/w/a.fst').tab);
+    const added: unknown[] = [];
+    const removed: unknown[] = [];
+    viewer.api().onDidAddSignal((event) => added.push(event));
+    viewer.api().onDidRemoveSignal((event) => removed.push(event));
+    expect(viewer.api().getViewerState()?.displayedSignals).toBeUndefined();
+    handle.itemsChanged({ added: true, paths: ['top.a', 'top.b'], count: 2, displayed: ['top.a', 'top.b'] });
+    handle.itemsChanged({ added: false, paths: ['top.a'], count: 1, displayed: ['top.b'] });
+    expect(added).toEqual([{ uri: uriOf('/w/a.fst'), paths: ['top.a', 'top.b'], count: 2 }]);
+    expect(removed).toEqual([{ uri: uriOf('/w/a.fst'), paths: ['top.a'], count: 1 }]);
+    expect(viewer.api().getViewerState()?.displayedSignals).toEqual(['top.b']);
+    // Past the app's bound the list is not reported, and the state says nothing rather than something stale.
+    handle.itemsChanged({ added: true, paths: ['top.c'], count: 5000 });
+    expect(viewer.api().getViewerState()?.displayedSignals).toBeUndefined();
+    // A context release: no list until the rebuilt viewer reports one, and no event.
+    handle.itemsChanged({ added: false, paths: [], count: 0 });
+    expect(removed).toHaveLength(1);
+    viewer.dispose();
+    handle.itemsChanged({ added: true, paths: ['top.d'], count: 1, displayed: ['top.d'] });
+    expect(added).toHaveLength(2);
   });
 
   it('keeps one throwing listener from stopping the others, ignores a non-function, and stops on dispose', () => {
@@ -726,5 +1107,71 @@ describe('mutation proof: answer to outcome', () => {
       (settledBy) => (settledBy === 'timeout' ? 'not-answered' : 'answered'),
     ];
     for (const mutant of mutants) expect(valuesDisagreements(mutant)).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * Rule 8: a relayed `set_cursor`'s answer to a cursor outcome. The oracle is
+ * the Dart relay's answers (see `setCursor with no signal`): an `ok` with a
+ * `time_reason` is a clamped cursor, a refusal leaves it where it was, and an
+ * older viewer's `unknown_kind` is not answered with its reason.
+ */
+describe('mutation proof: relayed set_cursor to outcome', () => {
+  const answers: WcpRelayAnswer[] = [
+    { outcome: 'ok', result: {} },
+    { outcome: 'ok', result: {}, tick: 9, timeReason: 'clamped' },
+    { outcome: 'refused', code: 3, detail: 'no timescale' },
+    { outcome: 'unsupported', detail: 'older viewer' },
+    { outcome: 'error', detail: 'malformed' },
+    { outcome: 'error' },
+    { outcome: 'timeout' },
+    { outcome: 'unavailable' },
+  ];
+  const oracle = [
+    'placed',
+    'placed-elsewhere:clamped',
+    'placed-elsewhere:no timescale',
+    'not-answered:older viewer',
+    'not-answered:malformed',
+    'not-answered',
+    'not-answered',
+    'not-answered',
+  ];
+  const label = (result: { outcome: string; detail?: string }): string =>
+    result.detail === undefined ? result.outcome : `${result.outcome}:${result.detail}`;
+  const disagreements = (mapper: (answer: WcpRelayAnswer) => { outcome: string; detail?: string }): number =>
+    answers.filter((answer, index) => label(mapper(answer)) !== oracle[index]).length;
+
+  it('the shipped mapper agrees with the oracle', () => {
+    expect(disagreements(relayCursorOutcomeOf)).toBe(0);
+  });
+
+  it('every broken mapper is caught', () => {
+    const mutants: ((answer: WcpRelayAnswer) => { outcome: string; detail?: string })[] = [
+      // The clamp reason ignored: a cursor at the edge reads as placed.
+      (answer) => (answer.outcome === 'ok' ? { outcome: 'placed' } : relayCursorOutcomeOf(answer)),
+      // A refusal read as not answered, losing the app's reason.
+      (answer) => (answer.outcome === 'refused' ? { outcome: 'not-answered' } : relayCursorOutcomeOf(answer)),
+      // An older viewer's reason dropped.
+      (answer) => (answer.outcome === 'unsupported' ? { outcome: 'not-answered' } : relayCursorOutcomeOf(answer)),
+      // Silence read as placed.
+      (answer) => (answer.outcome === 'timeout' ? { outcome: 'placed' } : relayCursorOutcomeOf(answer)),
+    ];
+    for (const mutant of mutants) expect(disagreements(mutant)).toBeGreaterThan(0);
+  });
+
+  it('a row id is a displayed variable showing exactly the path', () => {
+    const listed = {
+      items: [
+        { id: 1, path: 'top.a', type: 'Variable' },
+        { id: 2, path: 'top.a', type: 'Marker' },
+        { id: 3, path: 'top.ab', type: 'Variable' },
+        { id: 4.5, path: 'top.a', type: 'Variable' },
+        { id: 5, path: 'top.a', type: 'Variable' },
+        null,
+      ],
+    };
+    expect(rowIdsShowing(listed as never, 'top.a')).toEqual([1, 5]);
+    expect(rowIdsShowing({}, 'top.a')).toEqual([]);
   });
 });

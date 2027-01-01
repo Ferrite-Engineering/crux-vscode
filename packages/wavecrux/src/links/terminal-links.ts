@@ -38,11 +38,6 @@ export function terminalOutcomeMessage(outcome: TerminalOutcome, fileName: strin
         fileName,
         what,
       );
-    case 'needs-selection':
-      return vscode.l10n.t(
-        'Select a signal in {0} first. WaveCrux moves the cursor through the selected signal.',
-        fileName,
-      );
     case 'not-found':
       return vscode.l10n.t('{0} has no signal or scope named {1}.', fileName, what);
     case 'load-failed':
@@ -91,7 +86,7 @@ export function registerWaveformTerminalLinks(options: {
             time.startIndex,
             time.length,
             waveformTerminalStrings.timeTooltip(time.time),
-            { kind: 'time', time: time.time, ...(time.timePs !== undefined ? { timePs: time.timePs } : {}) },
+            { kind: 'time', time: time.time },
             time.time,
           ),
         );
@@ -125,7 +120,7 @@ export function registerWaveformTerminalLinks(options: {
       const outcome = await runTerminalAction(link.action, target);
       log(
         `   terminal link: ${link.action.kind} ${outcome.kind}` +
-          (outcome.kind === 'time-not-exact' ? ` (${outcome.detail})` : ''),
+          ('detail' in outcome && outcome.detail !== undefined ? ` (${outcome.detail})` : ''),
       );
       const message = terminalOutcomeMessage(outcome, target.fileName, link.what);
       if (message === undefined) return;

@@ -7,6 +7,7 @@ import {
 } from '../../src/links/terminal-targets';
 import type { WebviewHighlightAnswer, WebviewHighlightRequest } from '../../src/webview/highlight-bridge';
 import type { WaveformLoadState } from '../../src/links/waveform-panels';
+import type { WcpRelayAnswer, WcpRelayRequest } from '../../src/webview/wcp-relay';
 
 function fakeTarget(options: {
   readonly name?: string;
@@ -14,6 +15,8 @@ function fakeTarget(options: {
   readonly load?: WaveformLoadState;
   readonly selected?: { kind: string; path: string };
   readonly requests?: WebviewHighlightRequest[];
+  readonly wcpAnswer?: WcpRelayAnswer;
+  readonly relayed?: WcpRelayRequest[];
 }): WaveformTerminalTarget {
   return {
     fileName: options.name ?? 'a.vcd',
@@ -24,6 +27,12 @@ function fakeTarget(options: {
       },
     },
     load: { wait: () => Promise.resolve(options.load ?? 'loaded') },
+    wcp: {
+      request: (request) => {
+        options.relayed?.push(request);
+        return Promise.resolve(options.wcpAnswer ?? { outcome: 'ok', result: {} });
+      },
+    },
     hierarchy: () => Promise.resolve(undefined),
     selectedSignal: () => options.selected,
     noteSelected: () => {},
@@ -42,6 +51,7 @@ function tabFor(
     headerSource: { totalBytes: bytes.byteLength, read: (o, l) => Promise.resolve(bytes.subarray(o, o + l)) },
     highlights: { request: () => Promise.resolve(answer) },
     load: { wait: () => Promise.resolve('loaded') },
+    wcp: { request: () => Promise.resolve({ outcome: 'ok', result: {} }) },
     reveal: () => {},
   });
 }
@@ -112,22 +122,11 @@ describe('runTerminalAction', () => {
     expect(requests).toEqual([{ element: { kind: 'signal', path: 'top.u_core.alu.result' }, metadata: {} }]);
   });
 
-  it('records a name click as the selected signal, so a time click after it uses that name', async () => {
+  it('records a name click as the selected signal', async () => {
     const tab = tabFor();
-    const requests: WebviewHighlightRequest[] = [];
-    const target = { ...tab.target, highlights: { request: (r: WebviewHighlightRequest) => { requests.push(r); return Promise.resolve<WebviewHighlightAnswer>({ outcome: 'honored' }); } } };
-    // The user had selected A in the viewer; the click on B moves the viewer to B.
     tab.selectionChanged({ kind: 'signal', path: 'top.a' });
-    await runTerminalAction({ kind: 'name', path: 'top.u_core.alu.result' }, target);
-    await runTerminalAction({ kind: 'time', time: '50000' }, target);
-    expect(requests[1]?.element).toEqual({ kind: 'signal', path: 'top.u_core.alu.result' });
-  });
-
-  it('lets a time click through a name that was clicked before any selection in the viewer', async () => {
-    const tab = tabFor();
-    expect(await runTerminalAction({ kind: 'time', time: '5' }, tab.target)).toEqual({ kind: 'needs-selection' });
-    await runTerminalAction({ kind: 'name', path: 'top.clk' }, tab.target);
-    expect(await runTerminalAction({ kind: 'time', time: '5' }, tab.target)).toEqual({ kind: 'placed' });
+    await runTerminalAction({ kind: 'name', path: 'top.u_core.alu.result' }, tab.target);
+    expect(tab.target.selectedSignal()).toEqual({ kind: 'signal', path: 'top.u_core.alu.result' });
   });
 
   it('does not record a name the app refused', async () => {
@@ -136,38 +135,45 @@ describe('runTerminalAction', () => {
     expect(tab.target.selectedSignal()).toBeUndefined();
   });
 
-  it('moves the cursor through the selected signal, with the time and its picoseconds', async () => {
+  it('moves the cursor on its own with the app\'s set_cursor, with nothing selected and no highlight', async () => {
     const requests: WebviewHighlightRequest[] = [];
-    const outcome = await runTerminalAction(
-      { kind: 'time', time: '50000ns', timePs: 50_000_000 },
-      fakeTarget({ requests, selected: { kind: 'net', path: 'top.clk' } }),
-    );
+    const relayed: WcpRelayRequest[] = [];
+    const outcome = await runTerminalAction({ kind: 'time', time: '50000ns' }, fakeTarget({ requests, relayed }));
     expect(outcome).toEqual({ kind: 'placed' });
-    expect(requests).toEqual([
-      { element: { kind: 'net', path: 'top.clk' }, metadata: { 'crux.time_ps': 50_000_000 }, time: '50000ns' },
-    ]);
-  });
-
-  it('sends a time in ticks with no picosecond form', async () => {
-    const requests: WebviewHighlightRequest[] = [];
-    await runTerminalAction({ kind: 'time', time: '42' }, fakeTarget({ requests, selected: { kind: 'signal', path: 's' } }));
-    expect(requests[0]).toEqual({ element: { kind: 'signal', path: 's' }, metadata: {}, time: '42' });
-  });
-
-  it('asks for a selection first, and asks the app nothing, when no signal is selected', async () => {
-    const requests: WebviewHighlightRequest[] = [];
-    expect(await runTerminalAction({ kind: 'time', time: '5ns' }, fakeTarget({ requests }))).toEqual({
-      kind: 'needs-selection',
-    });
+    expect(relayed).toEqual([{ command: 'set_cursor', time: '50000ns' }]);
     expect(requests).toEqual([]);
   });
 
-  it('says where the app put a cursor it could not place exactly', async () => {
-    const outcome = await runTerminalAction(
+  it('leaves the selected signal as it is', async () => {
+    const tab = tabFor();
+    tab.selectionChanged({ kind: 'net', path: 'top.clk' });
+    expect(await runTerminalAction({ kind: 'time', time: '42' }, tab.target)).toEqual({ kind: 'placed' });
+    expect(tab.target.selectedSignal()).toEqual({ kind: 'net', path: 'top.clk' });
+  });
+
+  it('says where the app put a cursor it could not place exactly, or why it did not place it', async () => {
+    const clamped = await runTerminalAction(
       { kind: 'time', time: '999999ns' },
-      fakeTarget({ selected: { kind: 'signal', path: 's' }, answer: { outcome: 'honored', detail: 'clamped to the end' } }),
+      fakeTarget({ wcpAnswer: { outcome: 'ok', result: {}, tick: 1000, timeReason: 'clamped to the end' } }),
     );
-    expect(outcome).toEqual({ kind: 'time-not-exact', detail: 'clamped to the end' });
+    expect(clamped).toEqual({ kind: 'time-not-exact', detail: 'clamped to the end' });
+    const refused = await runTerminalAction(
+      { kind: 'time', time: '5ns' },
+      fakeTarget({ wcpAnswer: { outcome: 'refused', code: 3, detail: 'the waveform has no timescale' } }),
+    );
+    expect(refused).toEqual({ kind: 'time-not-exact', detail: 'the waveform has no timescale' });
+  });
+
+  it('reports a viewer that does not take the frame as not answered, with its reason', async () => {
+    const action = { kind: 'time', time: '5' } as const;
+    expect(await runTerminalAction(action, fakeTarget({ wcpAnswer: { outcome: 'unsupported', detail: 'older viewer' } }))).toEqual({
+      kind: 'not-answered',
+      detail: 'older viewer',
+    });
+    expect(await runTerminalAction(action, fakeTarget({ wcpAnswer: { outcome: 'timeout' } }))).toEqual({ kind: 'not-answered' });
+    const relayed: WcpRelayRequest[] = [];
+    expect(await runTerminalAction(action, fakeTarget({ load: 'failed', relayed }))).toEqual({ kind: 'load-failed' });
+    expect(relayed).toEqual([]);
   });
 
   it('reports a name the app does not have, a failed load and silence', async () => {

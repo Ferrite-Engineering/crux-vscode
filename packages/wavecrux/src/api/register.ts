@@ -113,6 +113,15 @@ export function registerViewerApiCommands(api: WaveCruxViewerApi<vscode.Uri>): v
     vscode.commands.registerCommand(WAVECRUX_API_COMMANDS.getViewerState, (args: unknown) =>
       api.getViewerState(args as Parameters<typeof api.getViewerState>[0]),
     ),
+    vscode.commands.registerCommand(WAVECRUX_API_COMMANDS.removeSignals, (args: unknown) =>
+      api.removeSignals(args as Parameters<typeof api.removeSignals>[0]),
+    ),
+    vscode.commands.registerCommand(WAVECRUX_API_COMMANDS.getValuesAtTime, (args: unknown) =>
+      api.getValuesAtTime(args as Parameters<typeof api.getValuesAtTime>[0]),
+    ),
+    vscode.commands.registerCommand(WAVECRUX_API_COMMANDS.loadViewerState, (args: unknown) =>
+      api.loadViewerState(args as Parameters<typeof api.loadViewerState>[0]),
+    ),
   ];
   return {
     dispose: () => {

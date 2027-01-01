@@ -126,6 +126,21 @@
         "command": "wavecrux.getViewerState",
         "title": "%crux.command.wavecrux.api.getViewerState.title%",
         "category": "%crux.command.category%"
+      },
+      {
+        "command": "wavecrux.removeSignals",
+        "title": "%crux.command.wavecrux.api.removeSignals.title%",
+        "category": "%crux.command.category%"
+      },
+      {
+        "command": "wavecrux.getValuesAtTime",
+        "title": "%crux.command.wavecrux.api.getValuesAtTime.title%",
+        "category": "%crux.command.category%"
+      },
+      {
+        "command": "wavecrux.loadViewerState",
+        "title": "%crux.command.wavecrux.api.loadViewerState.title%",
+        "category": "%crux.command.category%"
       }
     ],
     "menus": {
@@ -152,6 +167,18 @@
         },
         {
           "command": "wavecrux.getViewerState",
+          "when": "false"
+        },
+        {
+          "command": "wavecrux.removeSignals",
+          "when": "false"
+        },
+        {
+          "command": "wavecrux.getValuesAtTime",
+          "when": "false"
+        },
+        {
+          "command": "wavecrux.loadViewerState",
           "when": "false"
         }
       ]

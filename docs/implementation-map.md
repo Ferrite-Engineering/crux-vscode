@@ -1128,8 +1128,7 @@ open.
   unit), and a number with fs, ps, ns, us or `µs` (`50,000 ns`, `12.5us`,
   `3 ps`). ms and s count only after an `@`, so "took 100 ms" stays text. A
   fraction with no unit, a number inside a word, a URL, an address or a
-  `key=value` is not a time. The time goes to the app in the link `t` grammar,
-  with `crux.time_ps` when it is whole picoseconds.
+  `key=value` is not a time. The time goes to the app in the link `t` grammar.
 - *Names*: a dotted name is a link only when the open dump's hierarchy holds
   exactly that name (a bit select falls back to the bare name). The hierarchy
   is read from the VCD header on the open descriptor (`vcd-hierarchy.ts`,
@@ -1139,14 +1138,14 @@ open.
 - *Click* (`terminal-targets.ts`): the last active waveform tab, or the last
   opened before any was active. A variable is a `request_highlight` for a
   `signal` (added and selected, and recorded as the tab's selected signal,
-  because the app does not announce a selection it made for a peer), a time one
-  for the signal selected in that tab with the `time` field. A scope is not
+  because the app does not announce a selection it made for a peer). A time is
+  the app's own WCP `set_cursor`, relayed (`crux.wcp_command` with `time`, see
+  6k): the cursor moves on its own and the selection stays. A scope is not
   offered: the app's `scope` highlight adds every signal under it and reveals
   nothing in the tree (NEXT-crux-vscode-21-5). A bare `@` number is ticks of the
   dump's timescale, so a log in another unit (UVM in ns over a ps dump) needs
-  its unit written. With no signal selected the click says so and asks the
-  app nothing, because the bridge places a cursor only through a highlighted
-  element.
+  its unit written. A `wavecrux://` link with a time and no signal moves the
+  cursor the same way (`placeWaveCruxLink`, once its tab has loaded).
 - Not ported: the desktop app's cocotb log correlation parsing lives in the app
   and has no TypeScript counterpart; the two surfaces read a log with their own
   patterns until a shared one exists.
@@ -1160,7 +1159,7 @@ in front (Cursor forum, August 2026, fix announced for the next stable).
 
 ## 6k. The viewer API for other extensions (WaveCrux)
 
-Other extensions drive the WaveCrux viewer through `exports.viewer` and six
+Other extensions drive the WaveCrux viewer through `exports.viewer` and nine
 `wavecrux.*` commands (the user-facing description is the WaveCrux README's
 "For extension authors"). Code: `packages/wavecrux/src/api/`.
 
@@ -1170,8 +1169,9 @@ Other extensions drive the WaveCrux viewer through `exports.viewer` and six
 - `viewer-service.ts`: one implementation behind both front doors. Each
   waveform tab is adopted by `waveform-editor.ts` with the objects it already
   has (`WebviewHighlightTarget`, `WebviewValueSource`, `WaveformLoadWatch`, the
-  terminal tab's hierarchy and selected signal), so the API asks the app
-  nothing new: `addSignals` and `setCursor` are `request_highlight`,
+  terminal tab's hierarchy and selected signal, and `WebviewWcpRelay`), so the
+  API asks the app nothing it does not already answer: `addSignals` and
+  `setCursor` through a signal are `request_highlight`,
   `getValuesAtCursor` is the value query, `openDocument` is `vscode.openWith`
   and the `request_open_artifact_ack`. The API's reads use
   `WebviewValueSource.freshValuesAt`, which always posts a new query: the
@@ -1202,9 +1202,27 @@ Other extensions drive the WaveCrux viewer through `exports.viewer` and six
 - `extension.ts` returns `{ ...membership.api, viewer }`: the window contract's
   members are plain closures (`window/join.ts`), so the election reads exactly
   what it read before.
-- Not in version 1, because the bridge has no frame for them: remove a signal,
-  the second cursor, a cursor with no signal, saved state, values at another
-  time, add and remove events. No `waveformViewer.*` id is registered (one
+- `webview/wcp-relay.ts`: the rest go through the app's own WCP handlers,
+  relayed: `crux.wcp_command` (`{command, data?, time?}`) answered by
+  `crux.wcp_result` (`ok` with `result`, the converted `tick` and a clamp's
+  `time_reason`, or WCP's `code` and `message`), which the app runs through
+  the dispatcher its WCP server uses (the WaveCrux open core's
+  `EditorHostBridge._relayWcp`). A cursor with no signal, and the secondary
+  cursor (`cursor: "secondary"`), are `set_cursor`; `removeSignals` is
+  `get_item_list` then one `remove_items` for every `Variable` row showing a
+  path; `getValuesAtTime` is `wavecrux.getValueAt` per path (code 6 is
+  `notFound`, code 3 a time the dump cannot take, `invalid-argument`);
+  `loadViewerState` is `clear`, one `add_items` per name (checked against a
+  `.vcd` header first) and `set_cursor`. The app converts `time` with the
+  dump's timescale, since only it knows it. Its `crux.item_added` /
+  `crux.item_removed` notices (paths, count, and the whole displayed list up
+  to 4096 rows) become `onDidAddSignal` / `onDidRemoveSignal` and the state's
+  `displayedSignals`; a context release clears the list until the rebuilt
+  app reports one. A payload from before the relay answers `error_response`
+  `unknown_kind`, which every call reports as `not-answered` with that
+  reason (`unansweredDetailOf`); the release stages the payload from the
+  WaveCrux tag `WAVECRUX_REF` names, so the extension and the payload move
+  together. No `waveformViewer.*` id is registered (one
   registration per id in VS Code; a shared viewer-neutral API is an agreement
   with VaporView's author).
 
