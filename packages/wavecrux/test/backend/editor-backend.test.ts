@@ -6,6 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type * as vscode from 'vscode';
+import type { telemetry } from '@crux-vscode/host-core';
 import { BufferByteSource } from '../../src/editor/byte-source';
 import {
   WaveformDocument,
@@ -98,15 +99,37 @@ function uriFor(path: string, scheme = 'file'): vscode.Uri {
   return { scheme, path, fsPath: path, toString: () => `${scheme}://${path}` } as unknown as vscode.Uri;
 }
 
+/** The funnel's side of the provider: events recorded and the persisted first-open flag. */
+interface Funnel {
+  readonly events: telemetry.TelemetryEvent[];
+  openedBefore: boolean;
+  marks: number;
+}
+
+function funnel(): Funnel {
+  return { events: [], openedBefore: false, marks: 0 };
+}
+
 function provider(
   backend?: WaveformBackendLauncher,
-  watch: { log?: string[]; ended?: string[] } = {},
+  watch: { log?: string[]; ended?: string[]; funnel?: Funnel } = {},
 ): WaveformEditorProvider {
+  const counted = watch.funnel;
   return new WaveformEditorProvider({
     extensionUri: uriFor('/ext/wavecrux'),
     sink: { append: (line: string) => watch.log?.push(line) },
     onBackendEnded: (name, detail) => watch.ended?.push(`${name}: ${detail}`),
     ...(backend !== undefined ? { backend } : {}),
+    ...(counted !== undefined
+      ? {
+          recordTelemetry: (event: telemetry.TelemetryEvent) => counted.events.push(event),
+          hasOpenedBefore: () => counted.openedBefore,
+          markOpened: () => {
+            counted.openedBefore = true;
+            counted.marks += 1;
+          },
+        }
+      : {}),
   });
 }
 
@@ -364,6 +387,71 @@ describe('a tab the backend serves', () => {
     await settle();
     expect(kinds(posted)).toContain(OPEN_WAVEFORM_KIND);
     expect(kinds(posted)).not.toContain(OPEN_WAVEFORM_BACKEND_KIND);
+    dispose();
+  });
+});
+
+describe('the funnel for a file too large for bytes that the backend is planned to serve', () => {
+  function names(events: readonly telemetry.TelemetryEvent[]): string[] {
+    return events.map((event) => event.name);
+  }
+
+  it('counts a refusal, not a first activation, when the app does not speak the backend', async () => {
+    const counted = funnel();
+    const { panel, receive, dispose } = fakePanel();
+    provider(launcher(), { funnel: counted }).resolveCustomEditor(documentFor('huge.fst', 20 * GiB, EXECUTABLE), panel);
+    // Nothing is known at resolve time: the outcome waits on the app and the process.
+    expect(counted.events).toEqual([]);
+    receive(firstFrame(0));
+    await settle();
+    expect(panel.webview.html).toContain('too large');
+    expect(names(counted.events)).toEqual(['file.opened']);
+    expect(counted.events[0]?.properties).toMatchObject({ format: 'fst', delivered: false, reason: 'too_large' });
+    expect(counted.marks).toBe(0);
+    expect(counted.openedBefore).toBe(false);
+    dispose();
+  });
+
+  it('counts a refusal when the backend process does not start', async () => {
+    const backend = launcher();
+    const counted = funnel();
+    const { panel, receive, dispose } = fakePanel();
+    provider(backend, { funnel: counted }).resolveCustomEditor(documentFor('huge.fst', 20 * GiB, EXECUTABLE), panel);
+    receive(firstFrame(1));
+    await settle();
+    expect(counted.events).toEqual([]);
+    backend.processes[0]?.exit('the backend did not start: spawn EACCES');
+    await settle();
+    expect(names(counted.events)).toEqual(['file.opened']);
+    expect(counted.events[0]?.properties).toMatchObject({ delivered: false, reason: 'too_large' });
+    expect(counted.marks).toBe(0);
+    dispose();
+  });
+
+  it('counts a delivered first open once the tab opened through the backend', async () => {
+    const backend = launcher();
+    const counted = funnel();
+    const { panel, receive, dispose } = fakePanel();
+    provider(backend, { funnel: counted }).resolveCustomEditor(documentFor('huge.fst', 20 * GiB, EXECUTABLE), panel);
+    receive(firstFrame(1));
+    await settle();
+    expect(counted.events).toEqual([]);
+    backend.processes[0]?.emit(PREAMBLE);
+    await settle();
+    expect(names(counted.events)).toEqual(['file.opened', 'file.first_opened']);
+    expect(counted.events[0]?.properties).toMatchObject({ delivered: true });
+    expect(counted.events[0]?.properties).not.toHaveProperty('reason');
+    expect(counted.marks).toBe(1);
+    dispose();
+  });
+
+  it('still counts a byte-planned file as delivered at resolve time', () => {
+    const counted = funnel();
+    const { panel, dispose } = fakePanel();
+    provider(launcher(), { funnel: counted }).resolveCustomEditor(documentFor('small.vcd', 64, EXECUTABLE), panel);
+    expect(names(counted.events)).toEqual(['file.opened', 'file.first_opened']);
+    expect(counted.events[0]?.properties).toMatchObject({ delivered: true });
+    expect(counted.marks).toBe(1);
     dispose();
   });
 });

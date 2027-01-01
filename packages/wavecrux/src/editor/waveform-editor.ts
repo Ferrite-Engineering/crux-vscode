@@ -308,13 +308,17 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
     // first open, and the Dart side's nudge policy would put a capability
     // nudge exactly where it must never appear. See `webview/host-session.ts`.
     const openedFileBefore = this.deps.hasOpenedBefore?.() === true;
-    this.recordOpen(document);
+    const notice = noticeFor(document);
+    // A file too large for bytes that the backend is planned to serve is
+    // delivered only if the app speaks the backend and the process starts:
+    // `send` records that open once it knows. Every other open is decided now.
+    const openDecided = notice !== undefined || document.plan.mode !== 'refused';
+    if (openDecided) this.recordOpen(document, notice === undefined);
     this.deps.sink.append(
       `   ${document.displayName}: resolving (${document.format?.token ?? 'unknown'}, ` +
         `${document.plan.mode}${document.backendExecutable !== undefined ? ', backend available' : ''})`,
     );
 
-    const notice = noticeFor(document);
     if (notice !== undefined) {
       panel.webview.options = { enableScripts: false };
       panel.webview.html = renderNoticeHtml(notice);
@@ -351,6 +355,17 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
       }
       return;
     }
+
+    // Once per panel: `send` runs again after a context release, and an open
+    // left undecided above is recorded by whichever path decides it first.
+    // A panel closed (or a payload never staged) before then records nothing:
+    // the file was neither delivered nor refused.
+    let openRecorded = openDecided;
+    const recordDecidedOpen = (delivered: boolean): void => {
+      if (openRecorded) return;
+      openRecorded = true;
+      this.recordOpen(document, delivered);
+    };
 
     // RTL annotation's half of the bridge. Created before the message listener because
     // the listener routes into it, and adopted as the window's live waveform
@@ -606,6 +621,7 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
         if (failure === undefined) {
           announced = true;
           throughBackend = true;
+          recordDecidedOpen(true);
           await panel.webview.postMessage(
             openWaveformBackendFrame({ path: document.uri.fsPath, displayName: document.displayName }),
           );
@@ -631,6 +647,7 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
             panel.webview.html = renderNoticeHtml(notice);
             this.deps.sink.append(`   ${document.displayName}: ${notice.logLine}`);
           }
+          recordDecidedOpen(false);
           load.markFailed();
           return;
         }
@@ -764,12 +781,11 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
   }
 
   /** Fire the funnel events for one open, and persist the first-open flag. */
-  private recordOpen(document: WaveformDocument): void {
+  private recordOpen(document: WaveformDocument, delivered: boolean): void {
     const record = this.deps.recordTelemetry;
     if (record === undefined) return;
-    const delivered = document.byteSource !== undefined;
     const first = delivered && this.deps.hasOpenedBefore?.() !== true;
-    for (const event of openTelemetryEvents(document, { first })) record(event);
+    for (const event of openTelemetryEvents(document, { first, delivered })) record(event);
     if (first) this.deps.markOpened?.();
   }
 }
@@ -787,12 +803,16 @@ export class WaveformEditorProvider implements vscode.CustomReadonlyEditorProvid
  * "nobody has FSDB" from "everybody with FSDB gave up", and those two answers
  * point at opposite roadmaps. `file.first_opened` deliberately does **not**
  * fire for a refusal: nothing was opened.
+ *
+ * [options.delivered] is the caller's to say, not the document's byte source:
+ * a file too large for bytes holds one while the backend is planned, and is
+ * refused after all when the app or the process cannot use it.
  */
 export function openTelemetryEvents(
   document: WaveformDocument,
-  options: { readonly first: boolean },
+  options: { readonly first: boolean; readonly delivered: boolean },
 ): readonly telemetry.TelemetryEvent[] {
-  const delivered = document.byteSource !== undefined;
+  const { delivered } = options;
   const opened: telemetry.TelemetryEvent = {
     name: telemetry.TELEMETRY_EVENTS.fileOpened,
     properties: {

@@ -115,7 +115,7 @@ describe('retainContextWhenHidden policy', () => {
 
 describe('the funnel events', () => {
   it('records format and a coarse bucket, never a byte count', () => {
-    const events = openTelemetryEvents(documentFor('top.vcd', 12_345_678), { first: false });
+    const events = openTelemetryEvents(documentFor('top.vcd', 12_345_678), { first: false, delivered: true });
     expect(events).toHaveLength(1);
     expect(events[0]?.name).toBe('file.opened');
     expect(events[0]?.properties).toEqual({
@@ -128,14 +128,14 @@ describe('the funnel events', () => {
   });
 
   it('records the first-open conversion exactly once', () => {
-    const first = openTelemetryEvents(documentFor('top.vcd', 1024), { first: true });
+    const first = openTelemetryEvents(documentFor('top.vcd', 1024), { first: true, delivered: true });
     expect(first.map((event) => event.name)).toEqual(['file.opened', 'file.first_opened']);
-    const later = openTelemetryEvents(documentFor('top.vcd', 1024), { first: false });
+    const later = openTelemetryEvents(documentFor('top.vcd', 1024), { first: false, delivered: true });
     expect(later.map((event) => event.name)).toEqual(['file.opened']);
   });
 
   it('does not count a refusal as a conversion', () => {
-    const events = openTelemetryEvents(documentFor('chip.fsdb', 4096), { first: true });
+    const events = openTelemetryEvents(documentFor('chip.fsdb', 4096), { first: true, delivered: false });
     expect(events.map((event) => event.name)).toEqual(['file.opened']);
     expect(events[0]?.properties).toMatchObject({
       format: 'fsdb',
@@ -146,18 +146,28 @@ describe('the funnel events', () => {
 
   it('distinguishes a refusal’s reasons — they point at opposite roadmaps', () => {
     expect(
-      openTelemetryEvents(documentFor('top.fst', MAX_OPEN_BYTES + 1), { first: false })[0]
+      openTelemetryEvents(documentFor('top.fst', MAX_OPEN_BYTES + 1), { first: false, delivered: false })[0]
         ?.properties,
     ).toMatchObject({ delivered: false, reason: 'too_large' });
+  });
+
+  it('takes delivery from the caller, not from the byte source a planned backend opened', () => {
+    // A file too large for bytes holds a byte source while the backend is
+    // planned; the backend may still turn out unusable, and the tab refuses.
+    const planned = documentFor('top.fst', MAX_OPEN_BYTES + 1, { delivered: true });
+    expect(planned.byteSource).toBeDefined();
+    const refused = openTelemetryEvents(planned, { first: true, delivered: false });
+    expect(refused.map((event) => event.name)).toEqual(['file.opened']);
+    expect(refused[0]?.properties).toMatchObject({ delivered: false, reason: 'too_large' });
   });
 
   it('emits events host-core will actually keep', () => {
     // sanitizeTelemetryEvent drops an unrecognised name outright and an
     // invalid property silently. Either failure is invisible in production.
     const cases = [
-      openTelemetryEvents(documentFor('top.vcd', 1024), { first: true }),
-      openTelemetryEvents(documentFor('chip.fsdb', 1024), { first: true }),
-      openTelemetryEvents(documentFor('top.fst', MAX_OPEN_BYTES + 1), { first: true }),
+      openTelemetryEvents(documentFor('top.vcd', 1024), { first: true, delivered: true }),
+      openTelemetryEvents(documentFor('chip.fsdb', 1024), { first: true, delivered: false }),
+      openTelemetryEvents(documentFor('top.fst', MAX_OPEN_BYTES + 1), { first: true, delivered: false }),
     ].flat();
     for (const event of cases) {
       const sanitized = telemetry.sanitizeTelemetryEvent(event);
