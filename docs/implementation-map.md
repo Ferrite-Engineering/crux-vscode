@@ -1186,7 +1186,14 @@ Other extensions drive the WaveCrux viewer through `exports.viewer` and nine
   loop-breaking cache of `valuesAt` holds the answer from before the app's
   100 ms cursor debounce, so a read straight after `setCursor` would get the
   previous cursor's values. A tab's API reads run in turn (a promise chain),
-  since a new query supersedes the standing one; a query that ended any way
+  since a new query supersedes the standing one. RTL annotation shares that
+  standing query, so `WebviewValueSource` never lets one kind of read
+  replace a pending read of the other: an API read waits for a pending
+  annotation read to end and the reverse (once each, bounded by the query
+  timeout). An API read that does replace an annotation read (one that
+  started while the API read waited) has the host re-render once it ends,
+  so the annotations blank and come back instead of staying blank. A query
+  that ended any way
   but the app's answer (`settledBy` superseded, timeout, closed) is
   `not-answered`, never an empty `values`. Which tab: the `uri` given, else
   the last active (the terminal links' rule). A `vscode-remote` URI given as

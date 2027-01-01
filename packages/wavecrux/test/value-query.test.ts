@@ -12,6 +12,11 @@ import { CXP_FRAME_TYPE, HOST_BRIDGE_PROTOCOL_VERSION } from '../src/webview/ope
 
 const NEVER_CANCELLED: annotate.AnnotationCancellation = { isCancelled: () => false };
 
+/** Let every queued continuation run (a read waiting on another read takes several ticks). */
+async function flush(): Promise<void> {
+  for (let tick = 0; tick < 10; tick++) await Promise.resolve();
+}
+
 /** An envelope shaped like the one the Dart side posts back. */
 function responseEnvelope(options: {
   queryId: string;
@@ -289,6 +294,90 @@ describe('WebviewValueSource.freshValuesAt (the viewer API read)', () => {
     source.close();
     expect((await closing).settledBy).toBe('closed');
     expect((await source.freshValuesAt(['top.clk'])).settledBy).toBe('closed');
+  });
+
+  it('waits for a pending annotation read instead of superseding it', async () => {
+    // One standing query serves both readers. Superseding the annotation
+    // read would hand the RTL annotations an empty snapshot and clear them,
+    // and the API's answer (a pending query) would not trigger a refresh.
+    const { source, posted, cursorMoves } = harness();
+    const annotation = source.valuesAt(['top.a'], NEVER_CANCELLED);
+    await Promise.resolve();
+    const fresh = source.freshValuesAt(['top.b']);
+    await flush();
+    expect(posted).toHaveLength(1);
+
+    source.accept(responseEnvelope({ queryId: posted[0]!.queryId, values: { 'top.a': '1' } }));
+    expect((await annotation).values.get('top.a')).toBe('1');
+    await flush();
+    expect(posted).toHaveLength(2);
+    expect(posted[1]?.paths).toEqual(['top.b']);
+
+    source.accept(responseEnvelope({ queryId: posted[1]!.queryId, values: { 'top.b': '0' } }));
+    const answer = await fresh;
+    expect(answer.settledBy).toBe('answer');
+    expect(answer.snapshot.values.get('top.b')).toBe('0');
+    expect(cursorMoves()).toBe(0);
+  });
+
+  it('is not superseded by an annotation read that starts while it waits', async () => {
+    const { source, posted } = harness();
+    const fresh = source.freshValuesAt(['top.b']);
+    await Promise.resolve();
+    const annotation = source.valuesAt(['top.a'], NEVER_CANCELLED);
+    await flush();
+    expect(posted).toHaveLength(1);
+
+    source.accept(responseEnvelope({ queryId: posted[0]!.queryId, values: { 'top.b': '0' } }));
+    const answer = await fresh;
+    expect(answer.settledBy).toBe('answer');
+    expect(answer.snapshot.values.get('top.b')).toBe('0');
+    await flush();
+    expect(posted).toHaveLength(2);
+    expect(posted[1]?.paths).toEqual(['top.a']);
+
+    source.accept(responseEnvelope({ queryId: posted[1]!.queryId, values: { 'top.a': '1' } }));
+    expect((await annotation).values.get('top.a')).toBe('1');
+  });
+
+  it('asks for an annotation refresh once an API read that superseded one settles', async () => {
+    // The API read waits for one annotation read only; a second one that
+    // replaced the first meanwhile is superseded (the wait stays bounded
+    // while the user scrolls). That annotation read ended empty, so the host
+    // must re-render once the API's answer stands, even though a query was
+    // pending when it arrived.
+    const { source, posted, cursorMoves } = harness();
+    void source.valuesAt(['top.a'], NEVER_CANCELLED);
+    await Promise.resolve();
+    const fresh = source.freshValuesAt(['top.b']);
+    await Promise.resolve();
+    const second = source.valuesAt(['top.c'], NEVER_CANCELLED);
+    await flush();
+    expect(posted.map((frame) => frame.paths)).toEqual([['top.a'], ['top.c'], ['top.b']]);
+    expect((await second).values.size).toBe(0);
+    expect(cursorMoves()).toBe(0);
+
+    source.accept(responseEnvelope({ queryId: posted[2]!.queryId, values: { 'top.b': '0' } }));
+    expect((await fresh).settledBy).toBe('answer');
+    expect(cursorMoves()).toBe(1);
+
+    // Paid once: the app's next unsolicited re-answer is an ordinary cursor move.
+    source.accept(responseEnvelope({ queryId: posted[2]!.queryId, values: { 'top.b': '1' } }));
+    expect(cursorMoves()).toBe(2);
+  });
+
+  it('asks for the owed annotation refresh when the superseding API read times out', async () => {
+    const { source, posted, cursorMoves, fireTimeout } = harness();
+    void source.valuesAt(['top.a'], NEVER_CANCELLED);
+    await Promise.resolve();
+    const fresh = source.freshValuesAt(['top.b']);
+    await Promise.resolve();
+    void source.valuesAt(['top.c'], NEVER_CANCELLED);
+    await flush();
+    expect(posted).toHaveLength(3);
+    fireTimeout();
+    expect((await fresh).settledBy).toBe('timeout');
+    expect(cursorMoves()).toBe(1);
   });
 
   it('leaves the annotation read cached once the fresh answer stands', async () => {

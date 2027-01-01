@@ -28,6 +28,23 @@
  * snapshot without posting anything. Only a genuinely different viewport
  * costs a frame. This is the single most important behaviour in the file and
  * it has its own test.
+ *
+ * ### Two readers, one standing query
+ *
+ * RTL annotation ([WebviewValueSource.valuesAt]) and the public viewer API
+ * ([WebviewValueSource.freshValuesAt]) share the one standing query the app
+ * keeps. A read of one kind never replaces a pending read of the other: it
+ * waits for that read to end first (the query timeout bounds the wait).
+ * Replacing an annotation read would hand the annotations an empty snapshot
+ * and clear them; replacing an API read would make the API answer
+ * "not answered". Within a kind, a later read still replaces an earlier one
+ * (a scroll supersedes the previous viewport).
+ *
+ * The wait is for one read only, so a reader cannot be starved by a stream
+ * of the other kind. When an API read does replace an annotation read, the
+ * host is told to re-render once the API read ends, so the annotations go
+ * blank and come back rather than staying blank. A stale snapshot is never
+ * substituted: wrong values painted into source is worse than none.
  */
 import type { annotate } from '@crux-vscode/host-core';
 import { hostBridgeFrame, type HostBridgeFrame } from './open-waveform';
@@ -135,6 +152,9 @@ export interface ValueQueryAnswer {
   readonly settledBy: ValueQuerySettledBy;
 }
 
+/** Who asked: RTL annotation ([valuesAt]) or the viewer API ([freshValuesAt]). */
+type ValueReadKind = 'annotation' | 'api';
+
 /**
  * The waveform in one webview panel, as `annotate/` wants to see it.
  *
@@ -149,6 +169,14 @@ export class WebviewValueSource implements annotate.SignalValueSource {
   private queryPaths: readonly string[] = [];
   private snapshot: annotate.SignalValueSnapshot | undefined;
   private pending: ((answer: ValueQueryAnswer) => void) | undefined;
+  /** Who is waiting on [pending], and the promise it will settle. */
+  private pendingKind: ValueReadKind | undefined;
+  private pendingAnswer: Promise<ValueQueryAnswer> | undefined;
+  /**
+   * An API read replaced a pending annotation read, which ended empty: the
+   * host must re-render once the replacing query ends, answered or not.
+   */
+  private annotationOwed = false;
   private cancelTimeout: (() => void) | undefined;
   private ready = false;
   private nextQuery = 0;
@@ -164,6 +192,7 @@ export class WebviewValueSource implements annotate.SignalValueSource {
     this.queryId = undefined;
     this.queryPaths = [];
     this.snapshot = undefined;
+    this.annotationOwed = false;
     this.settle(EMPTY_SNAPSHOT, 'closed');
   }
 
@@ -177,18 +206,29 @@ export class WebviewValueSource implements annotate.SignalValueSource {
    * Answered from the last snapshot when [paths] matches the standing query,
    * which is what stops an unsolicited cursor update from provoking a fresh
    * query and looping. Otherwise the standing query is replaced and the
-   * first answer to it is awaited.
+   * first answer to it is awaited, after a pending API read has ended.
    */
   async valuesAt(
     paths: readonly string[],
     cancellation: annotate.AnnotationCancellation,
   ): Promise<annotate.SignalValueSnapshot> {
     if (!this.ready || paths.length === 0) return EMPTY_SNAPSHOT;
-    const snapshot = this.snapshot;
-    if (snapshot !== undefined && sameOrder(paths, this.queryPaths)) return snapshot;
+    const cached = this.cachedFor(paths);
+    if (cached !== undefined) return cached;
 
-    const { answered } = await this.postQuery(paths);
+    const otherRead = this.pendingReadOtherThan('annotation');
+    if (otherRead !== undefined) {
+      await otherRead;
+      if (!this.ready || cancellation.isCancelled()) return EMPTY_SNAPSHOT;
+      // The API read may have asked for this very path list.
+      const answeredByOther = this.cachedFor(paths);
+      if (answeredByOther !== undefined) return answeredByOther;
+    }
+
+    const { answered } = await this.postQuery(paths, 'annotation');
     if (cancellation.isCancelled()) return EMPTY_SNAPSHOT;
+    // A read an API read replaced ends empty too (the annotations blank);
+    // [annotationOwed] has the host re-render once that API read ends.
     return (await answered).snapshot;
   }
 
@@ -205,25 +245,59 @@ export class WebviewValueSource implements annotate.SignalValueSource {
    */
   async freshValuesAt(paths: readonly string[]): Promise<ValueQueryAnswer> {
     if (!this.ready || paths.length === 0) return { snapshot: EMPTY_SNAPSHOT, settledBy: 'closed' };
-    const { answered } = await this.postQuery(paths);
+    const otherRead = this.pendingReadOtherThan('api');
+    if (otherRead !== undefined) {
+      await otherRead;
+      if (!this.ready) return { snapshot: EMPTY_SNAPSHOT, settledBy: 'closed' };
+    }
+    const { answered } = await this.postQuery(paths, 'api');
     return await answered;
   }
 
+  /** The last answer, when it answered exactly [paths]. */
+  private cachedFor(paths: readonly string[]): annotate.SignalValueSnapshot | undefined {
+    const snapshot = this.snapshot;
+    return snapshot !== undefined && sameOrder(paths, this.queryPaths) ? snapshot : undefined;
+  }
+
+  /**
+   * The pending query's answer when a reader of the other kind is waiting on
+   * it, else `undefined` (so a read with nothing to wait for posts in the
+   * same tick). Awaited once per read: the wait is bounded by that query's
+   * timeout, and a stream of the other kind cannot starve the caller.
+   */
+  private pendingReadOtherThan(kind: ValueReadKind): Promise<ValueQueryAnswer> | undefined {
+    if (this.pending === undefined || this.pendingKind === kind) return undefined;
+    return this.pendingAnswer;
+  }
+
   /** Replace the standing query with [paths]; resolves once the frame is posted. */
-  private async postQuery(paths: readonly string[]): Promise<{ readonly answered: Promise<ValueQueryAnswer> }> {
+  private async postQuery(
+    paths: readonly string[],
+    kind: ValueReadKind,
+  ): Promise<{ readonly answered: Promise<ValueQueryAnswer> }> {
     const queryId = `wsh-${(this.nextQuery += 1)}`;
     this.queryId = queryId;
     this.queryPaths = [...paths].slice(0, MAX_VALUE_QUERY_PATHS);
     this.snapshot = undefined;
+    if (kind === 'annotation') {
+      // A new annotation read renders on its own answer: nothing is owed.
+      this.annotationOwed = false;
+    } else if (this.pending !== undefined && this.pendingKind === 'annotation') {
+      this.annotationOwed = true;
+    }
     this.settle(EMPTY_SNAPSHOT, 'superseded');
 
     const answered = new Promise<ValueQueryAnswer>((resolve) => {
       this.pending = resolve;
     });
+    this.pendingKind = kind;
+    this.pendingAnswer = answered;
     this.cancelTimeout = (this.options.schedule ?? defaultSchedule)(() => {
       // A silent app is not an error worth surfacing: the editor stays
       // responsive and the decorations simply do not appear.
       this.settle(EMPTY_SNAPSHOT, 'timeout');
+      if (this.takeAnnotationOwed()) this.options.onCursorMoved?.();
     }, this.options.timeoutMs ?? VALUE_QUERY_TIMEOUT_MS);
 
     await this.options.post(valueQueryFrame({ queryId, paths: this.queryPaths }));
@@ -248,9 +322,17 @@ export class WebviewValueSource implements annotate.SignalValueSource {
     const wasPending = this.pending !== undefined;
     this.settle(snapshot, 'answer');
     // Unsolicited: the cursor moved. Nothing is waiting, so the host has to
-    // be told to re-render.
-    if (!wasPending) this.options.onCursorMoved?.();
+    // be told to re-render. Also when this answered an API read that
+    // replaced an annotation read: the annotations went blank.
+    const owed = this.takeAnnotationOwed();
+    if (!wasPending || owed) this.options.onCursorMoved?.();
     return true;
+  }
+
+  private takeAnnotationOwed(): boolean {
+    const owed = this.annotationOwed;
+    this.annotationOwed = false;
+    return owed;
   }
 
   private settle(snapshot: annotate.SignalValueSnapshot, settledBy: ValueQuerySettledBy): void {
@@ -258,6 +340,8 @@ export class WebviewValueSource implements annotate.SignalValueSource {
     this.cancelTimeout = undefined;
     const pending = this.pending;
     this.pending = undefined;
+    this.pendingKind = undefined;
+    this.pendingAnswer = undefined;
     pending?.({ snapshot, settledBy });
   }
 }

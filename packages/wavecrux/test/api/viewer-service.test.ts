@@ -871,17 +871,35 @@ describe('getValuesAtCursor against the real value source', () => {
     expect(state.queries.map((query) => query.paths)).toEqual([['top.a'], ['top.b']]);
   });
 
-  it('answers not-answered when another reader replaced the query before the app answered', async () => {
+  it('is not replaced by an RTL annotation read that starts before the app answered', async () => {
     const state = app();
     state.valuesAt['0'] = { 'top.a': '1', 'top.x': '0' };
     state.held = [];
     const read = state.viewer.api().getValuesAtCursor({ paths: ['top.a'] });
     while (state.queries.length === 0) await new Promise((resolve) => setImmediate(resolve));
-    // RTL annotation re-renders and asks for its own viewport meanwhile.
+    // RTL annotation re-renders and asks for its own viewport meanwhile: it
+    // waits for the API read instead of replacing it.
     const annotation = state.source.valuesAt(['top.x'], { isCancelled: () => false });
     release(state);
-    expect(await read).toEqual({ outcome: 'not-answered', uri: uriOf('/w/a.fst') });
+    expect(await read).toMatchObject({ outcome: 'answered', values: { 'top.a': '1' } });
     expect((await annotation).values.get('top.x')).toBe('0');
+    expect(state.queries.map((query) => query.paths)).toEqual([['top.a'], ['top.x']]);
+  });
+
+  it('does not blank a pending RTL annotation read, and answers both', async () => {
+    const state = app();
+    state.valuesAt['0'] = { 'top.a': '1', 'top.x': '0' };
+    state.held = [];
+    const annotation = state.source.valuesAt(['top.x'], { isCancelled: () => false });
+    while (state.queries.length === 0) await new Promise((resolve) => setImmediate(resolve));
+    const read = state.viewer.api().getValuesAtCursor({ paths: ['top.a'] });
+    // Let the API read reach the value source while the annotation query is held.
+    for (let tick = 0; tick < 3; tick++) await new Promise((resolve) => setImmediate(resolve));
+    expect(state.queries).toHaveLength(1);
+    release(state);
+    expect((await annotation).values.get('top.x')).toBe('0');
+    expect(await read).toMatchObject({ outcome: 'answered', values: { 'top.a': '1' } });
+    expect(state.queries.map((query) => query.paths)).toEqual([['top.x'], ['top.a']]);
   });
 });
 
