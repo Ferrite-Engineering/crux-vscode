@@ -6,6 +6,7 @@ import {
   MAX_STEMS_SAVE_BYTES,
   MAX_STEMS_SOURCE_BYTES,
   MAX_STEMS_SOURCE_FILES,
+  MAX_STEMS_WALK_ENTRIES,
   STEMS_OPEN_DIALOG_KIND,
   STEMS_PICK_SOURCES_KIND,
   STEMS_PICK_SOURCES_RESULT_KIND,
@@ -209,6 +210,39 @@ describe('picking sources', () => {
     expect(answers()).toEqual([
       { kind: STEMS_PICK_SOURCES_RESULT_KIND, request_id: 'r4', outcome: 'refused', reason: 'too_many_files' },
     ]);
+  });
+
+  it('refuses a folder walk past the entry cap, even with few HDL files, and stops walking there', async () => {
+    // docs/webview-hosting.md section 2.3: 65 536 directory entries per walk.
+    expect(MAX_STEMS_WALK_ENTRIES).toBe(65_536);
+    const { fs, send, answers } = setup();
+    // Root entries in name order: a.v, then MAX_STEMS_WALK_ENTRIES files that
+    // are not HDL, then the folder zz. The entry past the cap is the last
+    // junk file, so zz is never listed and nothing is read.
+    fs.addFile('/w/home/a.v', 'module a; endmodule');
+    for (let i = 0; i < MAX_STEMS_WALK_ENTRIES; i++) fs.addFile(`/w/home/n${String(i).padStart(5, '0')}.txt`, '');
+    fs.addFile('/w/home/zz/deep.v', 'module deep; endmodule');
+    fs.picked = ['/w/home'];
+    await send(STEMS_PICK_SOURCES_KIND, { request_id: 'r6', mode: 'folder' });
+    expect(fs.listed).toEqual(['/w/home']);
+    expect(fs.reads).toEqual([]);
+    expect(answers()).toEqual([
+      { kind: STEMS_PICK_SOURCES_RESULT_KIND, request_id: 'r6', outcome: 'refused', reason: 'too_many_files' },
+    ]);
+  });
+
+  it('walks a folder of exactly the entry cap', async () => {
+    const { fs, send, answers } = setup();
+    // a.v, MAX_STEMS_WALK_ENTRIES - 3 junk files, the folder zz and zz's
+    // deep.v: the cap exactly, folders counted as entries.
+    fs.addFile('/w/home/a.v', 'module a; endmodule');
+    for (let i = 0; i < MAX_STEMS_WALK_ENTRIES - 3; i++) fs.addFile(`/w/home/n${String(i).padStart(5, '0')}.txt`, '');
+    fs.addFile('/w/home/zz/deep.v', 'module deep; endmodule');
+    fs.picked = ['/w/home'];
+    await send(STEMS_PICK_SOURCES_KIND, { request_id: 'r7', mode: 'folder' });
+    const [answer] = answers();
+    expect(answer?.outcome).toBe('picked');
+    expect((answer?.sources as { path: string }[]).map((s) => s.path)).toEqual(['/w/home/a.v', '/w/home/zz/deep.v']);
   });
 
   it('refuses source past the byte cap and stops reading there', async () => {
