@@ -80,9 +80,11 @@ jobs:
     timeout-minutes: 15
     env:
       # Count floor and skip ceiling over every package's vitest run
-      # (tool/test-floor.mjs). Measured on this job at 98430f4: 1882 passed,
-      # 25 skipped (23 + 1 are the crux_cxp cross-runs, which the CXP interop
-      # job below runs instead; 1 needs a live desktop peer). The floor sits
+      # (tool/test-floor.mjs). Measured on this job at 284f445 (run
+      # 53168660061): 2291 passed, 27 skipped (25 in host-core: the crux_cxp
+      # cross-runs, which the CXP interop job below runs instead, and one that
+      # needs a live desktop peer; 2 are the WaveCrux corpus tests described
+      # below). The floor sits
       # 0.5% under the count. A change that adds tests raises it once this job
       # has measured the new count; only a change that deletes tests on
       # purpose lowers it. The ceiling is 27: the WaveCrux link's time-grammar
@@ -90,7 +92,7 @@ jobs:
       # crux-shared checkout this job lacks, and the cocotb log corpus
       # (packages/wavecrux/test/links/cocotb-corpus.test.ts) a WaveCrux one;
       # each skips as one test, and the CXP interop job runs both.
-      MIN_TESTS: "1872"
+      MIN_TESTS: "2279"
       MAX_SKIPPED: "27"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
