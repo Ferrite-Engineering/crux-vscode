@@ -8,7 +8,8 @@
  * - a bare token is a source path, relative to the filelist's folder; one
  *   ending in `.lib` or `.liberty` is a Liberty cell library instead;
  * - `-f <other.f>` reads a nested filelist (relative to the one naming it); a
- *   filelist entered twice on one chain is a cycle;
+ *   filelist entered twice on one chain is a cycle, and one reached again by
+ *   another branch (two filelists sharing a third) is read once;
  * - `-v <file>` names a Verilog cell model (not elaborated);
  * - `+define+NAME[=VALUE]` and `+incdir+DIR`, several per token;
  * - `//` and `#` end a line; tokens split on white space (no quoting, as in
@@ -112,7 +113,7 @@ export async function readFilelist(fsPath: string, deps: FilelistDeps): Promise<
     cellModels: [],
     filelists: [],
   };
-  await readInto(fsPath, deps, out, new Set(), []);
+  await readInto(fsPath, deps, out, { onChain: new Set(), done: new Set() }, []);
   return {
     sourceFiles: out.sources,
     defines: out.defines,
@@ -123,19 +124,30 @@ export async function readFilelist(fsPath: string, deps: FilelistDeps): Promise<
   };
 }
 
+/** The filelists of one read, by comparison key. */
+interface Visits {
+  /** On the current chain: entering one again is a cycle. */
+  readonly onChain: Set<string>;
+  /** Read to the end: reached again by another branch, skipped. */
+  readonly done: Set<string>;
+}
+
 async function readInto(
   requested: string,
   deps: FilelistDeps,
   out: Accumulator,
-  visited: Set<string>,
+  visits: Visits,
   stack: string[],
 ): Promise<void> {
   const resolved = normalize(requested);
   const refusal = await deps.refuse?.(resolved);
   if (refusal !== undefined) throw new FilelistError({ kind: 'refused', path: resolved, message: refusal });
   const key = deps.foldsCase ? resolved.toLowerCase() : resolved;
-  if (visited.has(key)) throw new FilelistError({ kind: 'cycle', chain: [...stack, resolved] });
-  visited.add(key);
+  if (visits.onChain.has(key)) throw new FilelistError({ kind: 'cycle', chain: [...stack, resolved] });
+  // A second read would name its sources twice, and Yosys refuses a module
+  // defined twice.
+  if (visits.done.has(key)) return;
+  visits.onChain.add(key);
   stack.push(resolved);
   if (!(await deps.exists(resolved))) {
     const parent = stack.length > 1 ? stack[stack.length - 2] : undefined;
@@ -165,7 +177,7 @@ async function readInto(
         if (next === undefined) continue;
         const operand = expandEnv(next, deps.env);
         if (operand.length === 0) continue;
-        if (token === '-f') await readInto(resolveRelative(dir, operand), deps, out, visited, stack);
+        if (token === '-f') await readInto(resolveRelative(dir, operand), deps, out, visits, stack);
         else out.cellModels.push(resolveRelative(dir, operand));
         continue;
       }
@@ -191,4 +203,6 @@ async function readInto(
     }
   }
   stack.pop();
+  visits.onChain.delete(key);
+  visits.done.add(key);
 }

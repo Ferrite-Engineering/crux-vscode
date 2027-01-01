@@ -103,6 +103,31 @@ describe('a filelist', () => {
     });
   });
 
+  it('refuses a filelist that includes itself', async () => {
+    const resolution = await resolveDesign('/w/top.f', deps({ '/w/top.f': '-f a.f\n', '/w/a.f': '-f a.f\n' }));
+    expect(resolution).toEqual({
+      kind: 'refused',
+      refusal: { kind: 'filelist-cycle', chain: ['/w/top.f', '/w/a.f', '/w/a.f'] },
+    });
+  });
+
+  it('reads once a filelist two branches share, which is no cycle', async () => {
+    const shared = {
+      '/w/top.f': '-f a.f\n-f b.f\n',
+      '/w/a.f': '-f common.f\na.v\n',
+      '/w/b.f': '-f common.f\nb.v\n',
+      '/w/common.f': 'c.v\n',
+      '/w/a.v': '',
+      '/w/b.v': '',
+      '/w/c.v': '',
+    };
+    const contents = await readFilelist('/w/top.f', { ...deps(shared), foldsCase: false });
+    expect(contents.sourceFiles).toEqual(['/w/c.v', '/w/a.v', '/w/b.v']);
+    expect(contents.filelists).toEqual(['/w/top.f', '/w/a.f', '/w/common.f', '/w/b.f']);
+    const design = rtl(await resolveDesign('/w/top.f', deps(shared)));
+    expect(design.sources.map((source) => source.path)).toEqual(['/w/c.v', '/w/a.v', '/w/b.v']);
+  });
+
   it('refuses a nested filelist that is not on disk, naming the filelist that asked for it', async () => {
     const resolution = await resolveDesign('/w/a.f', deps({ '/w/a.f': '-f gone.f\n' }));
     expect(resolution).toEqual({
