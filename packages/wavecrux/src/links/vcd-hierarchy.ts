@@ -45,6 +45,17 @@ class MapHierarchy implements HierarchyLookup {
  * not a scope.
  */
 export class VcdHierarchyBuilder {
+  /**
+   * The most names this builder keeps before it drops the index: the
+   * [MAX_HIERARCHY_NAMES] default, or a smaller bound a test can reach
+   * without pushing two million declarations.
+   */
+  readonly maxNames: number;
+
+  constructor(options: { readonly maxNames?: number } = {}) {
+    this.maxNames = options.maxNames ?? MAX_HIERARCHY_NAMES;
+  }
+
   private readonly names = new Map<string, HierarchyEntry>();
   private readonly stack: string[] = [];
   private pending = '';
@@ -125,7 +136,7 @@ export class VcdHierarchyBuilder {
     // alias) stays the variable: it is what a signal click can add.
     if (this.names.get(path) === 'variable' && entry === 'scope') return;
     this.names.set(path, entry);
-    if (this.names.size > MAX_HIERARCHY_NAMES) this.overflow = true;
+    if (this.names.size > this.maxNames) this.overflow = true;
   }
 }
 

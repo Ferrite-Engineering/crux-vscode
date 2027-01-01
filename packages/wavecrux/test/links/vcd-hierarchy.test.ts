@@ -102,15 +102,34 @@ describe('readVcdHierarchy', () => {
     ).toBeUndefined();
   });
 
-  it('drops the index rather than use half of it when it holds too many names', () => {
-    const builder = new VcdHierarchyBuilder();
+  // The bound is injected so the drop is tested with a dozen names, not two
+  // million: pushing 2,000,001 declarations took 7 to 9 s on a loaded machine,
+  // past vitest's 5 s default.
+  function withNames(maxNames: number, variables: number): VcdHierarchyBuilder {
+    const builder = new VcdHierarchyBuilder({ maxNames });
     builder.push('$scope module t $end ');
-    for (let i = 0; i <= MAX_HIERARCHY_NAMES; i += 1) {
-      builder.push(`$var wire 1 ! v${i} $end `);
-      if (builder.finished) break;
-    }
-    builder.push('$enddefinitions $end ');
-    expect(builder.finish()).toBeUndefined();
+    for (let i = 0; i < variables; i += 1) builder.push(`$var wire 1 ! v${i} $end `);
+    builder.push('$upscope $end $enddefinitions $end ');
+    return builder;
+  }
+
+  it('drops the index rather than use half of it when it holds too many names', () => {
+    // The scope `t` is a name too: 1 + 10 variables is one past a bound of 10.
+    const over = withNames(10, 10);
+    expect(over.finished).toBe(true);
+    expect(over.complete).toBe(false);
+    expect(over.finish()).toBeUndefined();
+  });
+
+  it('keeps the index that holds exactly as many names as the bound', () => {
+    const hierarchy = withNames(10, 9).finish();
+    expect(hierarchy?.entry('t')).toBe('scope');
+    expect(hierarchy?.entry('t.v8')).toBe('variable');
+  });
+
+  it('bounds the index at 2,000,000 names by default', () => {
+    expect(MAX_HIERARCHY_NAMES).toBe(2_000_000);
+    expect(new VcdHierarchyBuilder().maxNames).toBe(MAX_HIERARCHY_NAMES);
   });
 
   it('keeps a name that is both a variable and a scope as the variable', async () => {
