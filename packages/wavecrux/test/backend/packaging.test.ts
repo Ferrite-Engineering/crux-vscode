@@ -72,6 +72,10 @@ describe('build-wavecrux-backend.mjs', () => {
     mkdirSync(path.join(bundleDir, 'lib'), { recursive: true });
     writeFileSync(path.join(bundleDir, 'bin', 'wavecrux'), executable, { mode: 0o644 });
     writeFileSync(path.join(bundleDir, 'lib', 'libwellen_ffi.so'), library);
+    // On Linux `dart build cli` puts the compiled program here; bin/wavecrux
+    // only loads it.
+    writeFileSync(path.join(bundleDir, 'lib', 'libdartaotwavecrux.so'), elf());
+    writeFileSync(path.join(bundleDir, 'lib', 'libsqlite3.so'), elf());
     return { bundleDir, stage: path.join(scratch, 'stage') };
   }
 
@@ -89,7 +93,10 @@ describe('build-wavecrux-backend.mjs', () => {
     expect(staged.status, staged.stderr).toBe(0);
     const executable = path.join(stage, ...BACKEND_EXECUTABLE);
     expect(statSync(executable).mode & 0o111).not.toBe(0);
-    expect(statSync(path.join(stage, 'lib', 'libwellen_ffi.so')).isFile()).toBe(true);
+    // The whole of lib/: without the AOT snapshot bin/wavecrux cannot start.
+    for (const library of ['libwellen_ffi.so', 'libdartaotwavecrux.so', 'libsqlite3.so']) {
+      expect(statSync(path.join(stage, 'lib', library)).isFile(), library).toBe(true);
+    }
     expect(run(stage, '--check').status).toBe(0);
     expect(run(stage, '--clean').status).toBe(0);
     expect(run(stage, '--check').status).toBe(1);
@@ -113,6 +120,32 @@ describe('build-wavecrux-backend.mjs', () => {
     const staged = run(stage, '--bundle', bundleDir);
     expect(staged.status).toBe(1);
     expect(staged.stderr).toContain('libwellen_ffi.so');
+  });
+
+  it.each(['libwellen_ffi.so', 'libdartaotwavecrux.so'])('refuses a bundle without %s', (library) => {
+    const { bundleDir, stage } = bundle(elf());
+    rmSync(path.join(bundleDir, 'lib', library));
+    const staged = run(stage, '--bundle', bundleDir);
+    expect(staged.status).toBe(1);
+    expect(staged.stderr).toContain(`${library} is missing`);
+    expect(run(stage, '--check').status).toBe(1);
+  });
+
+  it('--check fails on a stage that has lost the AOT snapshot', () => {
+    const { bundleDir, stage } = bundle(elf());
+    expect(run(stage, '--bundle', bundleDir).status).toBe(0);
+    rmSync(path.join(stage, 'lib', 'libdartaotwavecrux.so'));
+    const checked = run(stage, '--check');
+    expect(checked.status).toBe(1);
+    expect(checked.stderr).toContain('libdartaotwavecrux.so');
+  });
+
+  it('refuses any other library built for another machine', () => {
+    const { bundleDir, stage } = bundle(elf());
+    writeFileSync(path.join(bundleDir, 'lib', 'libsqlite3.so'), elf({ machine: 0xb7 }));
+    const staged = run(stage, '--bundle', bundleDir);
+    expect(staged.status).toBe(1);
+    expect(staged.stderr).toContain('libsqlite3.so');
   });
 
   it('refuses a directory that is not a bundle', () => {

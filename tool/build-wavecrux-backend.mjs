@@ -12,20 +12,24 @@
 //
 // WHERE THE BUNDLE COMES FROM: the open-core WaveCrux repo's
 // tool/build_cli.sh, run on a Linux x86-64 host old enough for the glibc
-// floor. It writes <output>/bundle/bin/wavecrux and
-// <output>/bundle/lib/libwellen_ffi.so; pass that bundle/ directory here.
+// floor (tool/build-wavecrux-cli-el8.sh does that in a Rocky Linux 8
+// container). It writes <output>/bundle/bin/wavecrux and <output>/bundle/lib/;
+// pass that bundle/ directory here. All of lib/ is staged: on Linux
+// bin/wavecrux only loads the compiled program from
+// lib/libdartaotwavecrux.so, beside the libraries it uses.
 //
 // Usage: node tool/build-wavecrux-backend.mjs --bundle <dir> | --check | --clean
-//   --bundle <dir>  copy <dir>/bin/wavecrux and <dir>/lib/libwellen_ffi.so into
-//                   the stage after checking both are Linux x86-64 ELF files
-//   --check         report whether the stage holds both files; exit 1 if not
+//   --bundle <dir>  copy <dir>/bin/wavecrux and <dir>/lib/* into the stage
+//                   after checking each is a Linux x86-64 ELF file
+//   --check         report whether the stage holds a complete backend; exit 1
+//                   if not
 //   --clean         remove the stage, so the next universal build cannot
 //                   pick it up by accident
 //
 // CRUX_WAVECRUX_BACKEND_STAGE moves the stage elsewhere; the packaging test
 // uses it so it never writes into the package directory.
 
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -34,8 +38,21 @@ const stageDir = process.env.CRUX_WAVECRUX_BACKEND_STAGE
   ? path.resolve(process.env.CRUX_WAVECRUX_BACKEND_STAGE)
   : path.join(repoRoot, 'packages', 'wavecrux', 'bin', 'linux-x64');
 
-/** The two files a bundle holds, relative to its root and to the stage. */
-const BUNDLE_FILES = [path.join('bin', 'wavecrux'), path.join('lib', 'libwellen_ffi.so')];
+const EXECUTABLE = path.join('bin', 'wavecrux');
+
+/** The files a backend cannot do without, relative to a bundle and to the stage. */
+const REQUIRED_FILES = [
+  EXECUTABLE,
+  path.join('lib', 'libdartaotwavecrux.so'),
+  path.join('lib', 'libwellen_ffi.so'),
+];
+
+/** The executable and everything in lib/ under [root], required files first. */
+function bundleFiles(root) {
+  const lib = path.join(root, 'lib');
+  const libraries = existsSync(lib) ? readdirSync(lib).sort().map((name) => path.join('lib', name)) : [];
+  return [...new Set([...REQUIRED_FILES, ...libraries])];
+}
 
 const ELF_MAGIC = [0x7f, 0x45, 0x4c, 0x46];
 const ELF_CLASS_64 = 2;
@@ -63,28 +80,30 @@ function fail(message) {
 
 function stage(bundleDir) {
   const root = path.resolve(bundleDir);
-  for (const file of BUNDLE_FILES) {
+  const files = bundleFiles(root);
+  for (const file of files) {
     const source = path.join(root, file);
     if (!existsSync(source)) fail(`${source} is missing; pass the bundle/ directory tool/build_cli.sh wrote`);
     const problem = elfProblem(readFileSync(source));
     if (problem) fail(`${source} ${problem}`);
   }
   rmSync(stageDir, { recursive: true, force: true });
-  for (const file of BUNDLE_FILES) {
+  for (const file of files) {
     const target = path.join(stageDir, file);
     mkdirSync(path.dirname(target), { recursive: true });
     copyFileSync(path.join(root, file), target);
   }
-  chmodSync(path.join(stageDir, BUNDLE_FILES[0]), 0o755);
-  console.log(`build-wavecrux-backend: staged ${stageDir}`);
+  chmodSync(path.join(stageDir, EXECUTABLE), 0o755);
+  console.log(`build-wavecrux-backend: staged ${files.join(', ')} in ${stageDir}`);
 }
 
 function check() {
-  const missing = BUNDLE_FILES.filter((file) => !existsSync(path.join(stageDir, file)));
+  const files = bundleFiles(stageDir);
+  const missing = files.filter((file) => !existsSync(path.join(stageDir, file)));
   if (missing.length > 0) {
     fail(`the stage lacks ${missing.join(', ')}; run with --bundle <dir> first`);
   }
-  for (const file of BUNDLE_FILES) {
+  for (const file of files) {
     const problem = elfProblem(readFileSync(path.join(stageDir, file)));
     if (problem) fail(`${path.join(stageDir, file)} ${problem}`);
   }
